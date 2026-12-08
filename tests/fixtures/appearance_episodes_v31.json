@@ -1,0 +1,430 @@
+[
+  {
+    "public_log": "|t:|1796614015\n|gametype|singles\n|player|p1|Cynthia 1||\n|player|p2|Cynthia 2||\n|gen|9\n|tier|[Gen 9] Random Battle\n|rule|Species Clause: Limit one of each Pokemon\n|rule|HP Percentage Mod: HP is shown in percentages\n|rule|Sleep Clause Mod: Limit one foe put to sleep\n|rule|Illusion Level Mod: Illusion disguises the Pokemon's true level\n|\n|t:|1796614015\n|teamsize|p1|6\n|teamsize|p2|6\n|start\n|switch|p1a: Scyther|Scyther, L82, F|249/249\n|switch|p2a: Sawsbuck|Sawsbuck-Winter, L88, M|100/100\n|turn|1\n|\n|t:|1796614015\n|switch|p1a: Zarude|Zarude-Dada, L77|288/288\n|move|p2a: Sawsbuck|Double-Edge|p1a: Zarude\n|-damage|p1a: Zarude|107/288\n|-damage|p2a: Sawsbuck|79/100|[from] Recoil\n|-damage|p2a: Sawsbuck|70/100|[from] item: Life Orb\n|\n|upkeep\n|turn|2\n|\n|t:|1796614015\n|switch|p2a: Arbok|Arbok, L87, M|100/100\n|-ability|p2a: Arbok|Intimidate|boost\n|-unboost|p1a: Zarude|atk|1\n|move|p1a: Zarude|Power Whip|p2a: Arbok\n|-resisted|p2a: Arbok\n|-damage|p2a: Arbok|77/100\n|-damage|p1a: Zarude|79/288|[from] item: Life Orb\n|\n|-heal|p2a: Arbok|83/100|[from] item: Leftovers\n|upkeep\n|turn|3\n|\n|t:|1796614015\n|-terastallize|p1a: Zarude|Fighting\n|move|p1a: Zarude|Knock Off|p2a: Arbok\n|-damage|p2a: Arbok|39/100\n|-enditem|p2a: Arbok|Leftovers|[from] move: Knock Off|[of] p1a: Zarude\n|-damage|p1a: Zarude|51/288|[from] item: Life Orb\n|move|p2a: Arbok|Gunk Shot|p1a: Zarude\n|-damage|p1a: Zarude|0 fnt\n|faint|p1a: Zarude\n|\n|upkeep\n|\n|t:|1796614015\n|switch|p1a: Skeledirge|Skeledirge, L79, M|294/294\n|turn|4\n|\n|t:|1796614015\n|move|p2a: Arbok|Earthquake|p1a: Skeledirge\n|-supereffective|p1a: Skeledirge\n|-damage|p1a: Skeledirge|152/294\n|move|p1a: Skeledirge|Shadow Ball|p2a: Arbok\n|-damage|p2a: Arbok|4/100\n|\n|upkeep\n|turn|5\n|\n|t:|1796614015\n|switch|p1a: Scyther|Scyther, L82, F|249/249\n|-terastallize|p2a: Arbok|Ground\n|move|p2a: Arbok|Trailblaze|p1a: Scyther\n|-resisted|p1a: Scyther\n|-damage|p1a: Scyther|238/249\n|-boost|p2a: Arbok|spe|1\n|\n|upkeep\n|turn|6\n|\n|t:|1796614015\n|move|p2a: Arbok|Coil|p2a: Arbok\n|-boost|p2a: Arbok|atk|1\n|-boost|p2a: Arbok|def|1\n|-boost|p2a: Arbok|accuracy|1\n|move|p1a: Scyther|Defog|p2a: Arbok\n|-unboost|p2a: Arbok|evasion|1\n|\n|upkeep\n|turn|7\n|\n|t:|1796614015\n|move|p2a: Arbok|Gunk Shot|p1a: Scyther\n|-damage|p1a: Scyther|7/249\n|move|p1a: Scyther|U-turn|p2a: Arbok\n|-damage|p2a: Arbok|0 fnt\n|faint|p2a: Arbok\n|\n|t:|1796614015\n|switch|p1a: Oricorio|Oricorio-Pa'u, L87, M|272/272|[from] U-turn\n|\n|upkeep\n|\n|t:|1796614015\n|switch|p2a: Haxorus|Haxorus, L78, M|100/100\n|-ability|p2a: Haxorus|Mold Breaker\n|turn|8\n|\n|t:|1796614015\n|switch|p2a: Sawsbuck|Sawsbuck-Winter, L88, M|70/100\n|move|p1a: Oricorio|Hurricane|p2a: Sawsbuck\n|-supereffective|p2a: Sawsbuck\n|-damage|p2a: Sawsbuck|0 fnt\n|faint|p2a: Sawsbuck\n|\n|upkeep\n|\n|t:|1796614015\n|switch|p2a: Haxorus|Haxorus, L78, M|100/100\n|turn|9\n|\n|t:|1796614015\n|move|p2a: Haxorus|Dark Pulse|p1a: Oricorio\n|-supereffective|p1a: Oricorio\n|-damage|p1a: Oricorio|0 fnt\n|faint|p1a: Oricorio\n|-damage|p2a: Haxorus|91/100|[from] item: Life Orb\n|\n|upkeep\n|\n|t:|1796614015\n|switch|p1a: Copperajah|Copperajah, L86, M|350/350\n|turn|10\n|\n|t:|1796614015\n|switch|p2a: Venomoth|Venomoth, L84, M|100/100\n|switch|p1a: Skeledirge|Skeledirge, L79, M|152/294\n|\n|upkeep\n|turn|11",
+    "request": {
+      "active": [
+        {
+          "moves": [
+            {
+              "move": "Torch Song",
+              "id": "torchsong",
+              "pp": 16,
+              "maxpp": 16,
+              "target": "normal",
+              "disabled": false
+            },
+            {
+              "move": "Flame Charge",
+              "id": "flamecharge",
+              "pp": 32,
+              "maxpp": 32,
+              "target": "normal",
+              "disabled": false
+            },
+            {
+              "move": "Slack Off",
+              "id": "slackoff",
+              "pp": 8,
+              "maxpp": 8,
+              "target": "self",
+              "disabled": false
+            },
+            {
+              "move": "Shadow Ball",
+              "id": "shadowball",
+              "pp": 23,
+              "maxpp": 24,
+              "target": "normal",
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "side": {
+        "name": "Cynthia 1",
+        "id": "p1",
+        "pokemon": [
+          {
+            "ident": "p1: Skeledirge",
+            "details": "Skeledirge, L79, M",
+            "condition": "152/294",
+            "active": true,
+            "stats": {
+              "atk": 164,
+              "def": 204,
+              "spa": 219,
+              "spd": 164,
+              "spe": 150
+            },
+            "moves": [
+              "torchsong",
+              "flamecharge",
+              "slackoff",
+              "shadowball"
+            ],
+            "baseAbility": "unaware",
+            "item": "heavydutyboots",
+            "pokeball": "pokeball",
+            "ability": "unaware",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fairy",
+            "terastallized": ""
+          },
+          {
+            "ident": "p1: Scyther",
+            "details": "Scyther, L82, F",
+            "condition": "7/249",
+            "active": false,
+            "stats": {
+              "atk": 228,
+              "def": 178,
+              "spa": 137,
+              "spd": 178,
+              "spe": 219
+            },
+            "moves": [
+              "defog",
+              "dualwingbeat",
+              "uturn",
+              "closecombat"
+            ],
+            "baseAbility": "technician",
+            "item": "heavydutyboots",
+            "pokeball": "pokeball",
+            "ability": "technician",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fighting",
+            "terastallized": ""
+          },
+          {
+            "ident": "p1: Copperajah",
+            "details": "Copperajah, L86, M",
+            "condition": "350/350",
+            "active": false,
+            "stats": {
+              "atk": 273,
+              "def": 168,
+              "spa": 187,
+              "spd": 168,
+              "spe": 101
+            },
+            "moves": [
+              "stoneedge",
+              "heatcrash",
+              "heavyslam",
+              "knockoff"
+            ],
+            "baseAbility": "heavymetal",
+            "item": "choiceband",
+            "pokeball": "pokeball",
+            "ability": "heavymetal",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fire",
+            "terastallized": ""
+          },
+          {
+            "ident": "p1: Zarude",
+            "details": "Zarude-Dada, L77",
+            "condition": "0 fnt",
+            "active": false,
+            "stats": {
+              "atk": 229,
+              "def": 206,
+              "spa": 152,
+              "spd": 191,
+              "spe": 206
+            },
+            "moves": [
+              "closecombat",
+              "knockoff",
+              "swordsdance",
+              "powerwhip"
+            ],
+            "baseAbility": "leafguard",
+            "item": "lifeorb",
+            "pokeball": "pokeball",
+            "ability": "leafguard",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fighting",
+            "terastallized": ""
+          },
+          {
+            "ident": "p1: Komala",
+            "details": "Komala, L87, M",
+            "condition": "255/255",
+            "active": false,
+            "stats": {
+              "atk": 250,
+              "def": 163,
+              "spa": 180,
+              "spd": 215,
+              "spe": 163
+            },
+            "moves": [
+              "earthquake",
+              "uturn",
+              "bodyslam",
+              "knockoff"
+            ],
+            "baseAbility": "comatose",
+            "item": "choicescarf",
+            "pokeball": "pokeball",
+            "ability": "comatose",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Ghost",
+            "terastallized": ""
+          },
+          {
+            "ident": "p1: Oricorio",
+            "details": "Oricorio-Pa'u, L87, M",
+            "condition": "0 fnt",
+            "active": false,
+            "stats": {
+              "atk": 126,
+              "def": 172,
+              "spa": 220,
+              "spd": 172,
+              "spe": 212
+            },
+            "moves": [
+              "quiverdance",
+              "hurricane",
+              "revelationdance",
+              "roost"
+            ],
+            "baseAbility": "dancer",
+            "item": "heavydutyboots",
+            "pokeball": "pokeball",
+            "ability": "dancer",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Ground",
+            "terastallized": ""
+          }
+        ]
+      }
+    },
+    "own": "p1",
+    "world_seed": 30002400026,
+    "original_error": "No candidate satisfies evidence for haxorus"
+  },
+  {
+    "public_log": "|t:|1796614015\n|gametype|singles\n|player|p1|Cynthia 1||\n|player|p2|Cynthia 2||\n|gen|9\n|tier|[Gen 9] Random Battle\n|rule|Species Clause: Limit one of each Pokemon\n|rule|HP Percentage Mod: HP is shown in percentages\n|rule|Sleep Clause Mod: Limit one foe put to sleep\n|rule|Illusion Level Mod: Illusion disguises the Pokemon's true level\n|\n|t:|1796614016\n|teamsize|p1|6\n|teamsize|p2|6\n|start\n|switch|p1a: Palafin|Palafin, L77, M|100/100\n|switch|p2a: Koraidon|Koraidon, L64|235/235\n|-weather|SunnyDay|[from] ability: Orichalcum Pulse|[of] p2a: Koraidon\n|-activate|p2a: Koraidon|Orichalcum Pulse|[source]\n|turn|1\n|\n|t:|1796614016\n|switch|p2a: Blastoise|Blastoise, L80, M|258/258\n|move|p1a: Palafin|U-turn|p2a: Blastoise\n|-crit|p2a: Blastoise\n|-damage|p2a: Blastoise|193/258\n|\n|t:|1796614016\n|switch|p1a: Reuniclus|Reuniclus, L88, M|100/100|[from] U-turn\n|\n|-weather|SunnyDay|[upkeep]\n|upkeep\n|turn|2\n|\n|t:|1796614016\n|-terastallize|p2a: Blastoise|Steel\n|move|p2a: Blastoise|Shell Smash|p2a: Blastoise\n|-unboost|p2a: Blastoise|def|1\n|-unboost|p2a: Blastoise|spd|1\n|-boost|p2a: Blastoise|atk|2\n|-boost|p2a: Blastoise|spa|2\n|-boost|p2a: Blastoise|spe|2\n|-enditem|p2a: Blastoise|White Herb\n|-clearnegativeboost|p2a: Blastoise|[silent]\n|move|p1a: Reuniclus|Psyshock|p2a: Blastoise\n|-resisted|p2a: Blastoise\n|-damage|p2a: Blastoise|124/258\n|\n|-weather|SunnyDay|[upkeep]\n|upkeep\n|turn|3\n|\n|t:|1796614016\n|-terastallize|p1a: Reuniclus|Fighting\n|move|p2a: Blastoise|Earthquake|p1a: Reuniclus\n|-damage|p1a: Reuniclus|61/100\n|move|p1a: Reuniclus|Calm Mind|p1a: Reuniclus\n|-boost|p1a: Reuniclus|spa|1\n|-boost|p1a: Reuniclus|spd|1\n|\n|-weather|SunnyDay|[upkeep]\n|upkeep\n|turn|4\n|\n|t:|1796614016\n|switch|p2a: Tropius|Tropius, L91, F|328/328\n|switch|p1a: Palafin|Palafin, L77, M|100/100\n|\n|-weather|SunnyDay|[upkeep]\n|upkeep\n|turn|5",
+    "request": {
+      "active": [
+        {
+          "moves": [
+            {
+              "move": "Protect",
+              "id": "protect",
+              "pp": 16,
+              "maxpp": 16,
+              "target": "self",
+              "disabled": false
+            },
+            {
+              "move": "Substitute",
+              "id": "substitute",
+              "pp": 16,
+              "maxpp": 16,
+              "target": "self",
+              "disabled": false
+            },
+            {
+              "move": "Leech Seed",
+              "id": "leechseed",
+              "pp": 16,
+              "maxpp": 16,
+              "target": "normal",
+              "disabled": false
+            },
+            {
+              "move": "Air Slash",
+              "id": "airslash",
+              "pp": 24,
+              "maxpp": 24,
+              "target": "any",
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "side": {
+        "name": "Cynthia 2",
+        "id": "p2",
+        "pokemon": [
+          {
+            "ident": "p2: Tropius",
+            "details": "Tropius, L91, F",
+            "condition": "328/328",
+            "active": true,
+            "stats": {
+              "atk": 128,
+              "def": 203,
+              "spa": 183,
+              "spd": 210,
+              "spe": 145
+            },
+            "moves": [
+              "protect",
+              "substitute",
+              "leechseed",
+              "airslash"
+            ],
+            "baseAbility": "harvest",
+            "item": "sitrusberry",
+            "pokeball": "pokeball",
+            "ability": "harvest",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Steel",
+            "terastallized": ""
+          },
+          {
+            "ident": "p2: Blastoise",
+            "details": "Blastoise, L80, M",
+            "condition": "124/258",
+            "active": false,
+            "stats": {
+              "atk": 179,
+              "def": 206,
+              "spa": 182,
+              "spd": 214,
+              "spe": 171
+            },
+            "moves": [
+              "shellsmash",
+              "earthquake",
+              "hydropump",
+              "icebeam"
+            ],
+            "baseAbility": "torrent",
+            "item": "",
+            "pokeball": "pokeball",
+            "ability": "torrent",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Steel",
+            "terastallized": "Steel"
+          },
+          {
+            "ident": "p2: Iron Hands",
+            "details": "Iron Hands, L79",
+            "condition": "373/373",
+            "active": false,
+            "stats": {
+              "atk": 267,
+              "def": 216,
+              "spa": 125,
+              "spd": 153,
+              "spe": 125
+            },
+            "moves": [
+              "voltswitch",
+              "heavyslam",
+              "closecombat",
+              "thunderpunch"
+            ],
+            "baseAbility": "quarkdrive",
+            "item": "assaultvest",
+            "pokeball": "pokeball",
+            "ability": "quarkdrive",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fighting",
+            "terastallized": ""
+          },
+          {
+            "ident": "p2: Arceus",
+            "details": "Arceus-Ground, L70",
+            "condition": "284/284",
+            "active": false,
+            "stats": {
+              "atk": 209,
+              "def": 209,
+              "spa": 209,
+              "spd": 209,
+              "spe": 209
+            },
+            "moves": [
+              "stoneedge",
+              "recover",
+              "dragondance",
+              "earthquake"
+            ],
+            "baseAbility": "multitype",
+            "item": "earthplate",
+            "pokeball": "pokeball",
+            "ability": "multitype",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Steel",
+            "terastallized": ""
+          },
+          {
+            "ident": "p2: Koraidon",
+            "details": "Koraidon, L64",
+            "condition": "235/235",
+            "active": false,
+            "stats": {
+              "atk": 211,
+              "def": 185,
+              "spa": 147,
+              "spd": 166,
+              "spe": 211
+            },
+            "moves": [
+              "scaleshot",
+              "collisioncourse",
+              "swordsdance",
+              "flareblitz"
+            ],
+            "baseAbility": "orichalcumpulse",
+            "item": "loadeddice",
+            "pokeball": "pokeball",
+            "ability": "orichalcumpulse",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Fire",
+            "terastallized": ""
+          },
+          {
+            "ident": "p2: Umbreon",
+            "details": "Umbreon, L84, M",
+            "condition": "297/297",
+            "active": false,
+            "stats": {
+              "atk": 114,
+              "def": 233,
+              "spa": 149,
+              "spd": 267,
+              "spe": 157
+            },
+            "moves": [
+              "wish",
+              "toxic",
+              "foulplay",
+              "protect"
+            ],
+            "baseAbility": "synchronize",
+            "item": "leftovers",
+            "pokeball": "pokeball",
+            "ability": "synchronize",
+            "commanding": false,
+            "reviving": false,
+            "teraType": "Poison",
+            "terastallized": ""
+          }
+        ]
+      }
+    },
+    "own": "p2",
+    "world_seed": 30011900011,
+    "original_error": "Conditional original moves have no supported role for palafin"
+  }
+]

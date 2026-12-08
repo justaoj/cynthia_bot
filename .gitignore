@@ -1,0 +1,16 @@
+.venv/
+vendor/
+runs/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+data/sets_gen9.json
+data/sets_gen9.json.tmp
+data/dex_gen9.json
+
+data/dex_features_v2.json
+
+data/dex_engine.json
+
+_to_delete/

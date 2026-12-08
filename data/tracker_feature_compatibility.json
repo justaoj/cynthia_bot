@@ -1,0 +1,18 @@
+{
+  "changes": [
+    {
+      "path": "cynthia/battle/tracker.py",
+      "from_sha256": "72ab96c9acfc26607876b3b569137590d1d9a4155faa9c65bde4ae9146981b85",
+      "to_sha256": "11a53a418903c312c513180f410c135c28b9a1e4ba054d8be8f450af25a9d32f",
+      "encoders": [
+        "v1",
+        "v2"
+      ],
+      "reason": "Correction changes tracked move PP/used counts only. Both encoders consume exact active-own request PP; opponent tracked PP/used counts are not model input. Revealed move keys are unchanged.",
+      "proof": "runs/tracker/mirrorcoat_feature_compatibility.json",
+      "proof_sha256": "b6ee14c3d4082b4b2ff3548cb6b66666ca4e925fcb8e10f87d2e9c09515da9ee",
+      "fixture_decisions": 79,
+      "bitwise_equal": true
+    }
+  ]
+}

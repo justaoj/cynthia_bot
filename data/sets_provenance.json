@@ -1,0 +1,1 @@
+{"teams":1000000,"simulator_commit":"7aa073fb2e466ad984fa24619312f87e42543a46","generator":"scripts/generate_sets.cjs","command":"node scripts/generate_sets.cjs 1000000 runs/sets/counts.json","enrichment":"node scripts/enrich_sets.cjs","generated_file":"data/sets_gen9.json","evidence":"runs/sets/generate.log","seed_scheme":"[high16(index),low16(index),2026,1206]"}
