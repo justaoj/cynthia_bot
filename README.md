@@ -311,7 +311,7 @@ Action-conditioned policy/value MLP (`learn/model_v2.py`, width 128, two layers;
 
 $$c = f_{\text{ctx}}(x), \quad h_i = f_{\text{act}}(a_i), \quad
 \ell_i = w^\top \tanh(c + h_i), \quad
-\pi = \operatorname{softmax}(\ell \odot \text{mask}), \quad
+\pi = \mathrm{softmax}(\ell \odot \text{mask}), \quad
 v = \sigma(u^\top c)$$
 
 Illegal actions receive logit $-10^9$.
