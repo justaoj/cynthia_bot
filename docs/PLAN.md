@@ -1,6 +1,6 @@
 # cynthia_bot — implementation plan
 
-A Pokémon Showdown bot for **Gen 9 Random Battle**, written from scratch in Python.
+A Pokémon Showdown bot for **Gen 9 Random Battle**, written in Python, using poke-engine for move search.
 It must reach Foul Play's level first, then pass it using learned models trained on
 top-player replays and self-play.
 
