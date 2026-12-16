@@ -1,7 +1,8 @@
 # cynthia_bot
 
-A bot that plays Pokémon Showdown's **Gen 9 Random Battle** format by itself, written from scratch
-in Python.
+A bot that plays Pokémon Showdown's **Gen 9 Random Battle** format by itself. It is written in
+Python and uses the open-source [poke-engine](https://github.com/pmariglia/poke-engine) for its move
+search.
 
 In its first 100 games on the public ladder it went **73–27** and climbed from a rating of
 **1000 to 2009**.
