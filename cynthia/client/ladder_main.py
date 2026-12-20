@@ -1,10 +1,12 @@
 """Ladder-specific timing; corrected floor policy and comparison client unchanged."""
 import argparse,asyncio,html,json,multiprocessing,os,re,time
 from cynthia.client.ladder_executor import LadderExecutor
+from cynthia.client.search_recovery import SearchRecoveryMixin
 from websockets.asyncio.client import connect
 from cynthia.client.snow_main_v134 import Client as CorrectedClient,ROOT
 from cynthia.client.ladder_initializer import initialize,identity
 from cynthia.engine.ladder_clock import TimerBank,ladder_cap
+from cynthia.client.replay_log import ReplayLogs
 
 def prioritize_private_clock(payload):
     lines=payload.split('\n');requests=[i for i,l in enumerate(lines) if l.startswith('|request|')]
@@ -16,7 +18,7 @@ def prioritize_private_clock(payload):
     at=next(i for i,l in enumerate(body) if l.startswith('|request|'))
     return '\n'.join(body[:at]+clocks+body[at:])
 
-class Client(CorrectedClient):
+class Client(SearchRecoveryMixin,CorrectedClient):
     def __init__(self,**kwargs):
         if kwargs.get('processes',1)!=1:raise ValueError('Ladder manager requires one decision worker')
         kwargs.update(policy='supported',processes=1,search_ms=8000,worlds=4,adaptive=False,choice='argmax')
@@ -24,17 +26,28 @@ class Client(CorrectedClient):
         if kwargs.get('decision_budget_ms') is None:kwargs['decision_budget_ms']=8000
         kwargs['native_target']=kwargs.get('native_target') or 'runs/engine/versions/struggle_pr29'
         super().__init__(**kwargs);self.banks={};self.search_config['time_control']='ladder8s8percent'
-        self.pending_ratings={};self.deferred_leaves=set();self.ratings_seen=set()
+        self.pending_ratings={};self.deferred_leaves=set();self.ratings_seen=set();self.replay_logs=ReplayLogs(ROOT/'runs/replays')
         if not self.local:
-            from cynthia.client.ladder_gate import approved
+            from cynthia.eval.gate import approved
             if not approved():raise RuntimeError('Public ladder requires the verified50-game real timer gate')
     def rating_event(self,row):
         path=self.results.with_suffix('.ratings.jsonl');path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('a') as stream:stream.write(json.dumps({'at':time.time(),**row})+'\n')
     def save(self,room,result):
+        self.rooms[room]['search_retries']=getattr(self,'pending_search_retries',0)
         super().save(room,result)
+        self.replay_logs.finish(room,result)
+        self.pending_search_retries=0
         if not self.local and not self.rooms[room].get('rating_after'):self.pending_ratings[room]=time.monotonic()
     async def send(self,text):
+        if '|/choose ' in text:
+            from cynthia.client.decision_trace import append
+            room,raw=text.split('|/choose ',1);s=self.rooms[room]
+            # Send immediately. Evidence serialization follows the actual socket send.
+            await super().send(text)
+            elapsed=append(self.results.with_suffix('.decisions.jsonl'),room,s.get('turn'),s.get('request',{}).get('rqid'),raw.split('|',1)[0],s.pop('decision_diagnostics',{}))
+            s['trace_seconds_max']=max(s.get('trace_seconds_max',0),elapsed/1000)
+            return
         if not self.local and text.endswith('|/leave') and text.split('|',1)[0] in self.pending_ratings:
             self.deferred_leaves.add(text.split('|',1)[0]);return
         await super().send(text)
@@ -46,6 +59,7 @@ class Client(CorrectedClient):
                 if room in self.deferred_leaves:self.deferred_leaves.remove(room);await super().send(room+'|/leave')
     async def handle(self,payload):
         handle_started=time.monotonic()
+        self.replay_logs.feed(payload)
         payload=prioritize_private_clock(payload);lines=payload.split('\n');room=lines[0][1:] if lines and lines[0].startswith('>') else None
         ledger=self.banks.setdefault(room,TimerBank()) if room else None
         if not self.local and room:
@@ -84,7 +98,9 @@ class Client(CorrectedClient):
                             await self.handle(message)
                         await self.finish_ratings(force=True);return self.rows
             raise RuntimeError('Connection closed before requested games completed')
-        finally:self.pool.shutdown(wait=True,cancel_futures=True)
+        finally:
+            await self.stop_search_retry()
+            self.pool.shutdown(wait=True,cancel_futures=True)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--uri',default='ws://127.0.0.1:8000/showdown/websocket');p.add_argument('--username',default=os.environ.get('CYNTHIA_PS_USERNAME','cynthia_time'));p.add_argument('--mode',choices=['accept','challenge','ladder'],default='ladder');p.add_argument('--opponent');p.add_argument('--games',type=int,default=100);p.add_argument('--seed',type=int,default=0);p.add_argument('--results');p.add_argument('--native-target');p.add_argument('--challenge-cooldown',type=float,default=0)

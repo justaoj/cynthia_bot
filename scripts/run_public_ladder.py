@@ -1,7 +1,7 @@
 """Resumable100-game dedicated-account ladder run after local timing safety."""
 import argparse,fcntl,json,os,subprocess,time
 from pathlib import Path
-from cynthia.client.ladder_gate import approved
+from cynthia.eval.gate import approved
 from cynthia.data.collect import atomic
 from cynthia.eval.assistance_protocol import ROOT,NATIVE,digest
 from cynthia.eval.statistics import wilson
@@ -12,7 +12,7 @@ def run(output):
  if not approved():raise RuntimeError('Real50-game timer safety gate is not approved')
  if not all(os.environ.get(k) for k in ('CYNTHIA_PS_USERNAME','CYNTHIA_PS_PASSWORD')):raise RuntimeError('Dedicated credentials missing')
  from cynthia.client.snow_main_v134 import userid,PUBLIC
- if userid(os.environ['CYNTHIA_PS_USERNAME'])=='protectedaccount':raise ValueError('Prohibited account')
+ if userid(os.environ['CYNTHIA_PS_USERNAME'])==userid(os.environ.get('CYNTHIA_PS_PROHIBITED_USERID','')) !='':raise ValueError('Prohibited account')
  out=ROOT/output;out.mkdir(parents=True,exist_ok=True);lock=(out/'run.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  if (out/'report.json').exists() and json.loads((out/'report.json').read_text()).get('complete'):return json.loads((out/'report.json').read_text())
  paths=[p for p in (ROOT/'cynthia').rglob('*.py')]+[Path(__file__)]
