@@ -1,0 +1,7 @@
+# Python packages for the bot, scripts and tests.
+# poke-engine is installed separately (it is compiled with extra build flags); see docs/setup.md.
+websockets
+requests
+numpy
+torch
+pytest

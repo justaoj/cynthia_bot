@@ -1,5 +1,8 @@
 """Value ensemble helpers: calibration maths and save/load, no dataset needed."""
+from pathlib import Path
+
 import numpy as np
+import pytest
 import torch
 
 from cynthia.learn.value import ValueEnsemble, ValueNet, ValueSlotNet, brier, fit_curve, fit_temperature, reliability
@@ -46,6 +49,8 @@ def snapshot():
                                     {'apparent_name': 'Glaceon', 'observations': mon('Glaceon', 100)}]}}}
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / 'data/dex_gen9.json').exists(),
+                    reason='needs generated data/dex_gen9.json; see docs/setup.md')
 def test_switched_out_opponents_keep_their_last_observation():
     state = snapshot()
     theirs = resolved(state['sides']['p2'], own=False)
