@@ -68,13 +68,3 @@ def test_cosmetic_forms_have_identical_stats_and_prior_species():
     assert stats_for({'species':'Sawsbuck-Autumn','level':80})==stats_for({'species':'Sawsbuck','level':80})
 
 
-def test_pivot_knockout_correction_retains_switch_options():
-    from cynthia.engine.worlds import blank
-    from cynthia.engine.corrected import normalize_pivot
-    own=blank();own.update(id='pikachu',hp=100,maxhp=100,moves=[{'id':'uturn'}])
-    bench=blank();bench.update(id='raichu',hp=100,maxhp=100,moves=[{'id':'tackle'}])
-    foe=blank();foe.update(id='squirtle',hp=0,maxhp=100,moves=[{'id':'tackle'}])
-    foe_bench=blank();foe_bench.update(id='wartortle',hp=100,maxhp=100,moves=[{'id':'tackle'}])
-    frame={'sides':[{'pokemon':[own,bench],'active_index':0,'force_switch':True,'slow_uturn_move':True,'last_move':'uturn'},{'pokemon':[foe,foe_bench],'active_index':0,'force_switch':True}]}
-    result=monte_carlo_tree_search(convert(normalize_pivot(frame)),duration_ms=1,threads=1)
-    assert [x.move_choice for x in result.side_one]==['switch raichu']

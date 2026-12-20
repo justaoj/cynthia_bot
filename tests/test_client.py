@@ -2,8 +2,9 @@ import pytest
 from cynthia.client.main import check_identity
 
 
-def test_prohibited_account():
-    with pytest.raises(ValueError):check_identity("ws://127.0.0.1:8000/showdown/websocket","protected_account")
+def test_prohibited_account(monkeypatch):
+    monkeypatch.setenv("CYNTHIA_PS_PROHIBITED_USERID","blocked_account")
+    with pytest.raises(ValueError):check_identity("ws://127.0.0.1:8000/showdown/websocket","Blocked_Account")
 
 
 def test_public_credentials_required(monkeypatch):

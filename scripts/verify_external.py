@@ -8,7 +8,7 @@ import argparse,collections,hashlib,json
 from pathlib import Path
 from cynthia.data.collect import atomic
 from cynthia.eval.compute import allocation_report
-from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+from cynthia.eval.gate import tracker_gate_passes
 from cynthia.eval.promotion import evaluate_external
 from cynthia.eval.statistics import paired_interval,wilson
 ROOT=Path(__file__).resolve().parents[1]
