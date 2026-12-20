@@ -2,7 +2,7 @@
 
 All cynthia/ and scripts/ project implementation code is original, designed from PLAN.md. Foul Play is an external opponent only; no Foul Play source is read or imported.
 
-Direct components (exact installed versions and license inventory under `runs/setup/`):
+Direct components (the setup steps write exact installed versions and a license inventory to `runs/setup/` on your machine; `runs/` is not committed):
 
 | Component | License | Purpose |
 | --- | --- | --- |
@@ -13,9 +13,9 @@ Direct components (exact installed versions and license inventory under `runs/se
 | PyTorch | BSD-3-Clause | Policy and value models |
 | pytest | MIT | Tests |
 
-Transitive dependencies and exact installed license metadata are recorded under `runs/setup/`.
+Transitive dependencies and exact installed license metadata are recorded locally under `runs/setup/` when you run the setup steps.
 
-Installed baseline: poke-engine 0.0.48 (MIT, https://github.com/pmariglia/poke-engine), Pokémon Showdown (MIT, https://github.com/smogon/pokemon-showdown), websockets 17.4 (BSD-3-Clause), NumPy 2.5.5 (BSD-3-Clause distribution with bundled notices), pytest 9.2.0 (MIT). See `runs/versions.json` for simulator commit and `runs/setup/*-licenses.json` for exact inventory.
+Installed baseline: poke-engine 0.0.48 (MIT, https://github.com/pmariglia/poke-engine), Pokémon Showdown (MIT, https://github.com/smogon/pokemon-showdown), websockets 17.4 (BSD-3-Clause), NumPy 2.5.5 (BSD-3-Clause distribution with bundled notices), pytest 9.2.0 (MIT). After setup, `runs/versions.json` (simulator commit) and `runs/setup/*-licenses.json` (exact inventory) are generated locally.
 
 Python tooling/transitives: pip (MIT), Pygments (BSD-2-Clause), iniconfig (MIT), packaging (Apache-2.0 OR BSD-2-Clause), pluggy (MIT).
 

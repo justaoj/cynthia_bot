@@ -20,7 +20,7 @@ Open a terminal in the folder where you cloned this repository and run:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python3 -m pip install websockets requests numpy torch pytest
+.venv/bin/python3 -m pip install -r requirements.txt
 .venv/bin/python3 -m pip install poke-engine --config-settings="build-args=--features poke-engine/terastallization --no-default-features"
 ```
 
