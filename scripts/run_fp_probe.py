@@ -6,7 +6,14 @@ Starts a local Showdown server (this machine only), Foul Play, and the default C
 decision recording. Teams are paired and side-swapped by the existing server hook. Same budgets as
 the accepted 400-game benchmark: Cynthia 500 ms search, Foul Play --search-time-ms 250.
 Nothing here changes how either bot plays. Analyse afterwards with scripts/analyse_fp_probe.py.
+
+Compute audit: every decision record (decisions.jsonl.gz) carries Cynthia's native MCTS iterations
+(native_visits, summed over sampled worlds), and at the end compute.json gives the mean iterations per
+decision for the run (also reported by scripts/compare_fp_runs.py). Foul Play's compute is fixed by
+--search-time-ms and is not measured.
 """
+import gzip
+import json
 import argparse
 import os
 import signal
@@ -40,6 +47,29 @@ def wait_for(text, path, process, seconds, what):
     raise TimeoutError(what + ' did not become ready; see ' + str(path))
 
 
+def compute_summary(out):
+    """Cynthia's native iterations per decision: from the client's per-game totals and the per-decision record."""
+    visits = decisions = 0
+    if (out / 'client.jsonl').exists():
+        for line in (out / 'client.jsonl').open():
+            diag = json.loads(line).get('search_diagnostics') or {}
+            visits += diag.get('native_visits', 0)
+            decisions += diag.get('decisions', 0)
+    per_decision = []
+    if (out / 'decisions.jsonl.gz').exists():
+        with gzip.open(out / 'decisions.jsonl.gz', 'rt') as stream:
+            for line in stream:
+                try:
+                    per_decision.append(json.loads(line).get('native_visits', 0) or 0)
+                except json.JSONDecodeError:
+                    pass
+    searched = [n for n in per_decision if n > 0]
+    return {'search_decisions': decisions, 'native_iterations': visits,
+            'native_iterations_per_decision': visits / decisions if decisions else None,
+            'recorded_decisions': len(per_decision), 'searched_decisions': len(searched),
+            'native_iterations_per_searched_decision': sum(searched) / len(searched) if searched else None}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--games', type=int, default=40)
@@ -71,7 +101,7 @@ def main():
         env.update(CYNTHIA_CANDIDATE=a.candidate or 'default', CYNTHIA_CANDIDATE_PARAMS=a.candidate_params or '')
         if a.native_target:
             extra = ['--native-target', a.native_target]
-        (out / 'candidate.json').write_text(__import__('json').dumps({'candidate': a.candidate or 'default', 'candidate_params': a.candidate_params,
+        (out / 'candidate.json').write_text(json.dumps({'candidate': a.candidate or 'default', 'candidate_params': a.candidate_params,
                                                                      'native_target': a.native_target, 'budget_ms': a.budget_ms,
                                                                      'opponent_search_ms': a.opponent_search_ms, 'pair_offset': a.pair_offset}) + '\n')
     logs = {name: (out / f'{name}.log').open('w') for name in ('server', 'foulplay', 'client')}
@@ -114,6 +144,13 @@ def main():
             stop(process)
         for stream in logs.values():
             stream.close()
+        try:
+            summary = compute_summary(out)
+            (out / 'compute.json').write_text(json.dumps(summary, indent=1) + '\n')
+            print('Cynthia native iterations per decision:', summary['native_iterations_per_decision'],
+                  '| per searched decision:', summary['native_iterations_per_searched_decision'])
+        except Exception as error:                      # the audit must never hide the run's own outcome
+            print('compute summary failed:', type(error).__name__, error)
 
 
 if __name__ == '__main__':

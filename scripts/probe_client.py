@@ -45,6 +45,8 @@ class ProbeClient(base.Client):
                           'public_lines': len((self.public_lines or {}).get(room, [])),
                           'shares': diagnostics.get('shares'), 'opponent_prediction': diagnostics.get('opponent_root_distribution'),
                           'sampled_worlds': diagnostics.get('sampled_worlds'),
+                          'native_visits': diagnostics.get('native_visits', 0), 'worlds_completed': diagnostics.get('worlds_completed'),
+                          'native_ms_requested': diagnostics.get('native_ms_requested'),
                           'snapshot': policy_snapshot(tracker), 'request': state.get('request')}
                 with gzip.open(os.environ['CYNTHIA_PROBE_OUT'], 'at') as stream:
                     stream.write(json.dumps(record, default=lambda value: sorted(value) if isinstance(value, (set, frozenset)) else str(value)) + '\n')
