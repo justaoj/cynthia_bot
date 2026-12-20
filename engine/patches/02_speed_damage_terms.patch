@@ -1,0 +1,110 @@
+diff --git a/src/genx/evaluate.rs b/src/genx/evaluate.rs
+--- a/src/genx/evaluate.rs
++++ b/src/genx/evaluate.rs
+@@ -4,7 +4,10 @@
+ use crate::choices::MoveCategory;
+ // All former compile-time constants now live in crate::params (defaults unchanged).
+ use crate::params::{p, P};
+-use crate::state::{Pokemon, PokemonStatus, Side, State};
++use super::damage_calc::{calculate_damage, DamageRolls};
++use super::generate_instructions::get_effective_speed;
++use crate::choices::Choices;
++use crate::state::{Pokemon, PokemonStatus, Side, SideReference, State};
+ 
+ fn evaluate_poison(pokemon: &Pokemon, base_score: f32) -> f32 {
+     match pokemon.ability {
+@@ -220,5 +223,68 @@
+     score -= state.side_two.side_conditions.tailwind as f32 * p(P::TAILWIND);
+     score -= state.side_two.side_conditions.healing_wish as f32 * p(P::HEALING_WISH);
+ 
++    // Optional active-vs-active terms; skipped entirely at weight 0 (the default).
++    let faster_weight = p(P::FASTER);
++    if faster_weight != 0.0 {
++        score += faster_weight * speed_advantage(state);
++    }
++    let damage_weight = p(P::DAMAGE);
++    if damage_weight != 0.0 {
++        score += damage_weight * damage_advantage(state);
++    }
++
+     score
+ }
++
++/// +1 if side one's active outspeeds side two's in a same-priority exchange,
++/// -1 if the reverse, 0 on a speed tie. Reversed under Trick Room.
++/// Uses the engine's own effective speed (abilities, items, paralysis, tailwind, ...).
++fn speed_advantage(state: &State) -> f32 {
++    let s1 = get_effective_speed(state, &SideReference::SideOne);
++    let s2 = get_effective_speed(state, &SideReference::SideTwo);
++    let sign = if s1 > s2 {
++        1.0
++    } else if s1 < s2 {
++        -1.0
++    } else {
++        0.0
++    };
++    if state.trick_room.active {
++        -sign
++    } else {
++        sign
++    }
++}
++
++/// Best average-roll (non-crit) damage of any usable move (pp > 0, not disabled,
++/// not an empty slot) of the attacking side's active against the other active.
++/// Status moves count as 0.
++fn best_damage(state: &State, attacking_side: &SideReference) -> i16 {
++    let attacker = state.get_side_immutable(attacking_side).get_active_immutable();
++    let mut best = 0;
++    for mv in attacker.moves.into_iter() {
++        if mv.id == Choices::NONE || mv.pp <= 0 || mv.disabled {
++            continue;
++        }
++        if let Some((damage, _crit)) =
++            calculate_damage(state, attacking_side, &mv.choice, DamageRolls::Average)
++        {
++            best = best.max(damage);
++        }
++    }
++    best
++}
++
++/// out - in, where out = min(1, best damage side one's active does / side two
++/// active's current hp) and in is the same from side two's view.
++/// 0 if either active has fainted.
++fn damage_advantage(state: &State) -> f32 {
++    let hp1 = state.side_one.get_active_immutable().hp;
++    let hp2 = state.side_two.get_active_immutable().hp;
++    if hp1 <= 0 || hp2 <= 0 {
++        return 0.0;
++    }
++    let out = (best_damage(state, &SideReference::SideOne) as f32 / hp2 as f32).min(1.0);
++    let inn = (best_damage(state, &SideReference::SideTwo) as f32 / hp1 as f32).min(1.0);
++    out - inn
++}
+diff --git a/src/genx/generate_instructions.rs b/src/genx/generate_instructions.rs
+--- a/src/genx/generate_instructions.rs
++++ b/src/genx/generate_instructions.rs
+@@ -2513,7 +2513,7 @@
+     }
+ }
+ 
+-fn get_effective_speed(state: &State, side_reference: &SideReference) -> i16 {
++pub fn get_effective_speed(state: &State, side_reference: &SideReference) -> i16 {
+     let side = state.get_side_immutable(side_reference);
+     let active_pkmn = side.get_active_immutable();
+ 
+diff --git a/src/params.rs b/src/params.rs
+--- a/src/params.rs
++++ b/src/params.rs
+@@ -78,6 +78,10 @@
+     // the public value c = sqrt(slot) is converted in get/set below.
+     EXPLORATION = "exploration": 2.0,
+     SIGMOID_SCALE = "sigmoid_scale": 0.0125,
++    // active-vs-active matchup terms (gen 9 evaluate only). A weight of exactly
++    // 0 skips the term entirely, so the defaults cost nothing.
++    FASTER = "faster": 0.0,
++    DAMAGE = "damage": 0.0,
+ }
+ 
+ #[inline(always)]

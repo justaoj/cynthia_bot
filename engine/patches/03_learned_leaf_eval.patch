@@ -1,0 +1,1586 @@
+diff --git a/poke-engine-py/python/poke_engine/poke_engine.pyi b/poke-engine-py/python/poke_engine/poke_engine.pyi
+--- a/poke-engine-py/python/poke_engine/poke_engine.pyi
++++ b/poke-engine-py/python/poke_engine/poke_engine.pyi
+@@ -488,3 +488,32 @@
+ def evaluate(state: State) -> float:
+     """The engine's static evaluation of ``state`` from side one's perspective."""
+     ...
++
++def load_net(path: str) -> tuple[int, int]:
++    """Load the learned leaf-evaluator model file (process-wide); returns (H, H2).
++    Raises ValueError on bad magic, format/feature-spec version or size mismatch.
++    The search uses it only when set_params({'net_mix': lambda > 0})."""
++    ...
++
++def unload_net() -> None: ...
++def net_info() -> tuple[int, int] | None: ...
++def net_features(state: State) -> dict:
++    """{'x': 12 x D_P floats (side one P0..P5, side two P0..P5; zeros if not alive),
++    'alive': 12 bools, 'active': 12 bools, 'g': D_G floats, 'feature_spec_version': int,
++    'x_names': list[str], 'g_names': list[str]} -- exactly the network's inputs."""
++    ...
++
++def net_value(state: State) -> float:
++    """P(side one wins) according to the loaded model (RuntimeError if none is loaded)."""
++    ...
++
++def net_logit(state: State) -> float: ...
++def net_bench(state: State, n: int, what: str, root_state: State | None = None) -> float:
++    """Mean seconds per call over n calls: "net" (uncached logit), "net_cached" (via root cache of root_state, default state itself), "evaluate"."""
++    ...
++def net_logit_cached(root_state: State, state: State) -> float:
++    """Logit of `state` through the search's root cache built from `root_state` (bit-identical to net_logit(state))."""
++    ...
++def net_logit_search_sequence(root_state: State, states: list[State]) -> list[float]:
++    """Logits of `states` evaluated in order as one search would (root cache + per-thread slot memo); equals net_logit per state."""
++    ...
+diff --git a/poke-engine-py/src/lib.rs b/poke-engine-py/src/lib.rs
+--- a/poke-engine-py/src/lib.rs
++++ b/poke-engine-py/src/lib.rs
+@@ -13,6 +13,7 @@
+ use poke_engine::instruction::{Instruction, StateInstructions};
+ use poke_engine::mcts::{perform_mcts, MctsResult, MctsSideResult};
+ use poke_engine::mcts_threaded::perform_mcts_shared_tree;
++use poke_engine::net;
+ use poke_engine::params;
+ use std::collections::HashMap;
+ use poke_engine::pokemon::PokemonName;
+@@ -1153,6 +1154,142 @@
+     poke_engine::engine::evaluate::evaluate(&state)
+ }
+ 
++/// Load the learned leaf-evaluator model (process-wide). Returns (H, H2).
++/// Raises ValueError on a bad magic, format/feature-spec version or size mismatch.
++#[pyfunction]
++fn load_net(path: String) -> PyResult<(usize, usize)> {
++    net::load(&path).map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)
++}
++
++/// Forget the loaded model (search falls back to the static evaluation).
++#[pyfunction]
++fn unload_net() {
++    net::unload()
++}
++
++/// (H, H2) of the loaded model, or None.
++#[pyfunction]
++fn net_info() -> Option<(usize, usize)> {
++    net::current().map(|n| (n.h, n.h2))
++}
++
++fn require_net() -> PyResult<&'static net::Net> {
++    net::current().ok_or_else(|| {
++        PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("no net loaded (call load_net first)")
++    })
++}
++
++/// Features exactly as the network sees them (side one's perspective).
++/// x: 12 lists of D_P floats (side one P0..P5, then side two P0..P5; zeros if not alive),
++/// alive / active: 12 bools, g: D_G floats.
++#[pyfunction]
++fn net_features(py: Python<'_>, py_state: PyState) -> PyResult<Py<pyo3::types::PyDict>> {
++    let state: State = py_state.into();
++    let f = net::dense_features(&state);
++    let d = pyo3::types::PyDict::new(py);
++    let x: Vec<Vec<f32>> = f.x.iter().map(|r| r.to_vec()).collect();
++    d.set_item("x", x)?;
++    d.set_item("alive", f.alive.to_vec())?;
++    d.set_item("active", f.active.to_vec())?;
++    d.set_item("g", f.g.to_vec())?;
++    d.set_item("feature_spec_version", net::FEATURE_SPEC_VERSION)?;
++    d.set_item("x_names", net::x_names())?;
++    d.set_item("g_names", net::g_names())?;
++    Ok(d.unbind())
++}
++
++/// sigmoid(logit) = P(side one wins) according to the loaded model.
++#[pyfunction]
++fn net_value(py_state: PyState) -> PyResult<f32> {
++    let n = require_net()?;
++    let state: State = py_state.into();
++    Ok(n.value(&state))
++}
++
++/// The loaded model's logit for the state.
++#[pyfunction]
++fn net_logit(py_state: PyState) -> PyResult<f32> {
++    let n = require_net()?;
++    let state: State = py_state.into();
++    Ok(n.logit(&state))
++}
++
++/// The logit computed through the search's root cache built from `root_state`
++/// (must be bit-identical to net_logit(state); exposed for verification).
++#[pyfunction]
++fn net_logit_cached(root_state: PyState, py_state: PyState) -> PyResult<f32> {
++    let n = require_net()?;
++    let root: State = root_state.into();
++    let state: State = py_state.into();
++    let cache = n.root_cache(&root);
++    Ok(n.logit_with(&state, Some(&cache)))
++}
++
++/// Logits of `states`, evaluated in order exactly as one search would (root cache of
++/// `root_state` plus this thread's slot memo); must equal [net_logit(s) for s in states].
++#[pyfunction]
++fn net_logit_search_sequence(root_state: PyState, states: Vec<PyState>) -> PyResult<Vec<f32>> {
++    let n = require_net()?;
++    let root: State = root_state.into();
++    let cache = n.root_cache(&root);
++    Ok(states
++        .into_iter()
++        .map(|s| {
++            let st: State = s.into();
++            n.logit_search(&st, &cache)
++        })
++        .collect())
++}
++
++/// Micro-benchmark inside Rust: mean seconds per call of `what` over `n` calls on one state:
++/// "net" = uncached logit, "net_cached" = logit through a root cache built from `root_state`
++/// (default: the state itself, i.e. every slot hits), "evaluate" = static evaluation.
++#[pyfunction]
++#[pyo3(signature = (py_state, n, what, root_state=None))]
++fn net_bench(py_state: PyState, n: u32, what: String, root_state: Option<PyState>) -> PyResult<f64> {
++    let state: State = py_state.into();
++    let root: State = match root_state {
++        Some(r) => r.into(),
++        None => state.clone(),
++    };
++    let t = std::time::Instant::now();
++    let mut acc = 0.0f32;
++    match what.as_str() {
++        "net" => {
++            let net = require_net()?;
++            for _ in 0..n {
++                acc += net.logit(std::hint::black_box(&state));
++            }
++        }
++        "net_cached" => {
++            let net = require_net()?;
++            let cache = net.root_cache(&root);
++            for _ in 0..n {
++                acc += net.logit_with(std::hint::black_box(&state), Some(&cache));
++            }
++        }
++        "net_search" => {
++            let net = require_net()?;
++            let cache = net.root_cache(&root);
++            for _ in 0..n {
++                acc += net.logit_search(std::hint::black_box(&state), &cache);
++            }
++        }
++        "evaluate" => {
++            for _ in 0..n {
++                acc += poke_engine::engine::evaluate::evaluate(std::hint::black_box(&state));
++            }
++        }
++        _ => {
++            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
++                "what must be 'net' or 'evaluate'",
++            ))
++        }
++    }
++    std::hint::black_box(acc);
++    Ok(t.elapsed().as_secs_f64() / n.max(1) as f64)
++}
++
+ #[pymodule]
+ #[pyo3(name = "poke_engine")]
+ fn py_poke_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -1164,6 +1301,15 @@
+     m.add_function(wrap_pyfunction!(get_params, m)?)?;
+     m.add_function(wrap_pyfunction!(reset_params, m)?)?;
+     m.add_function(wrap_pyfunction!(evaluate, m)?)?;
++    m.add_function(wrap_pyfunction!(load_net, m)?)?;
++    m.add_function(wrap_pyfunction!(unload_net, m)?)?;
++    m.add_function(wrap_pyfunction!(net_info, m)?)?;
++    m.add_function(wrap_pyfunction!(net_features, m)?)?;
++    m.add_function(wrap_pyfunction!(net_value, m)?)?;
++    m.add_function(wrap_pyfunction!(net_logit, m)?)?;
++    m.add_function(wrap_pyfunction!(net_bench, m)?)?;
++    m.add_function(wrap_pyfunction!(net_logit_cached, m)?)?;
++    m.add_function(wrap_pyfunction!(net_logit_search_sequence, m)?)?;
+     m.add_class::<PyState>()?;
+     m.add_class::<PySide>()?;
+     m.add_class::<PySideConditions>()?;
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -20,6 +20,7 @@
+ pub mod io;
+ pub mod mcts;
+ pub mod mcts_threaded;
++pub mod net;
+ pub mod params;
+ pub mod pokemon;
+ pub mod search;
+diff --git a/src/mcts.rs b/src/mcts.rs
+--- a/src/mcts.rs
++++ b/src/mcts.rs
+@@ -3,6 +3,7 @@
+ use crate::engine::state::MoveChoice;
+ use crate::instruction::StateInstructions;
+ use crate::params::{exploration_sq, p, P};
++use crate::net::{self, Net, RootCache};
+ use crate::state::State;
+ use rand::prelude::*;
+ use rand::rng;
+@@ -14,6 +15,58 @@
+     1.0 / (1.0 + (-p(P::SIGMOID_SCALE) * x).exp())
+ }
+ 
++/// Everything a leaf needs to be scored; built once per search (`LeafEval::new`).
++/// With no model loaded, or net_mix <= 0, `net` is None and a leaf is scored exactly as
++/// in v2: sigmoid(sigmoid_scale * (evaluate(leaf) - evaluate(root))).
++/// Otherwise score = mix * net_term + (1 - mix) * that, with
++/// net_term = sigmoid(logit(leaf) - root_logit) (root_logit = 0 unless net_relative != 0);
++/// with mix >= 1 the static evaluation is skipped.
++pub struct LeafEval {
++    pub root_eval: f32,
++    pub net: Option<&'static Net>,
++    pub mix: f32,
++    pub root_logit: f32,
++    pub cache: Option<RootCache>,
++}
++
++impl LeafEval {
++    pub fn new(state: &State) -> LeafEval {
++        let root_eval = evaluate(state);
++        let mix = p(P::NET_MIX);
++        let net = if mix > 0.0 { net::current() } else { None };
++        let root_logit = match net {
++            Some(n) if p(P::NET_RELATIVE) != 0.0 => n.logit(state),
++            _ => 0.0,
++        };
++        let cache = net.map(|n| n.root_cache(state));
++        LeafEval {
++            root_eval,
++            net,
++            mix: mix.min(1.0),
++            root_logit,
++            cache,
++        }
++    }
++
++    /// Score of a non-terminal leaf, side one's view, in [0, 1].
++    #[inline(always)]
++    pub fn score(&self, state: &State) -> f32 {
++        match self.net {
++            None => sigmoid(evaluate(state) - self.root_eval),
++            Some(n) => {
++                let cache = self.cache.as_ref().unwrap(); // always Some when net is Some
++                let net_term = net::sigmoid1(n.logit_search(state, cache) - self.root_logit);
++                if self.mix >= 1.0 {
++                    net_term
++                } else {
++                    self.mix * net_term
++                        + (1.0 - self.mix) * sigmoid(evaluate(state) - self.root_eval)
++                }
++            }
++        }
++    }
++}
++
+ #[derive(Debug)]
+ pub struct Node {
+     pub root: bool,
+@@ -188,11 +241,10 @@
+         (*self.parent).backpropagate(score, state);
+     }
+ 
+-    pub fn rollout(&mut self, state: &mut State, root_eval: &f32) -> f32 {
++    pub fn rollout(&mut self, state: &mut State, leaf_eval: &LeafEval) -> f32 {
+         let battle_is_over = state.battle_is_over();
+         if battle_is_over == 0.0 {
+-            let eval = evaluate(state);
+-            sigmoid(eval - root_eval)
++            leaf_eval.score(state)
+         } else {
+             if battle_is_over == -1.0 {
+                 0.0
+@@ -251,13 +303,13 @@
+ fn mcts_iteration(
+     root_node: &mut Node,
+     state: &mut State,
+-    root_eval: &f32,
++    leaf_eval: &LeafEval,
+     children: &mut HashMap<(usize, usize, usize), Box<[Node]>>,
+     rng: &mut impl Rng,
+ ) {
+     let (mut new_node, s1_move, s2_move) = unsafe { root_node.selection(state, children, rng) };
+     new_node = unsafe { (*new_node).expand(state, s1_move, s2_move, children, rng) };
+-    let rollout_result = unsafe { (*new_node).rollout(state, root_eval) };
++    let rollout_result = unsafe { (*new_node).rollout(state, leaf_eval) };
+     unsafe { (*new_node).backpropagate(rollout_result, state) }
+ }
+ 
+@@ -269,7 +321,7 @@
+ fn run_mcts_loop(
+     root_node: &mut Node,
+     state: &mut State,
+-    root_eval: &f32,
++    leaf_eval: &LeafEval,
+     children: &mut HashMap<(usize, usize, usize), Box<[Node]>>,
+     limit: SearchLimit,
+ ) {
+@@ -277,7 +329,7 @@
+     let start_time = std::time::Instant::now();
+     loop {
+         for _ in 0..1000 {
+-            mcts_iteration(root_node, state, root_eval, children, &mut rng);
++            mcts_iteration(root_node, state, leaf_eval, children, &mut rng);
+         }
+         if root_node.times_visited >= 10_000_000 {
+             break;
+@@ -311,7 +363,7 @@
+     root_node.root = true;
+     let mut children: HashMap<(usize, usize, usize), Box<[Node]>> = HashMap::new();
+ 
+-    let root_eval = evaluate(state);
++    let leaf_eval = LeafEval::new(state);
+     let search_limit = if max_iterations > 0 {
+         SearchLimit::Iterations(max_iterations)
+     } else {
+@@ -320,7 +372,7 @@
+     run_mcts_loop(
+         &mut root_node,
+         state,
+-        &root_eval,
++        &leaf_eval,
+         &mut children,
+         search_limit,
+     );
+diff --git a/src/mcts_threaded.rs b/src/mcts_threaded.rs
+--- a/src/mcts_threaded.rs
++++ b/src/mcts_threaded.rs
+@@ -1,9 +1,8 @@
+-use crate::engine::evaluate::evaluate;
+ use crate::engine::generate_instructions::generate_instructions_from_move_pair;
+ use crate::engine::state::MoveChoice;
+ use crate::instruction::StateInstructions;
+-use crate::params::{exploration_sq, p, P};
+-use crate::mcts::{MctsResult, MctsSideResult};
++use crate::params::exploration_sq;
++use crate::mcts::{LeafEval, MctsResult, MctsSideResult};
+ use crate::state::State;
+ use dashmap::DashMap;
+ use rand::prelude::*;
+@@ -23,11 +22,6 @@
+ // value: the branch (weighted list of outcome nodes for that move pair)
+ type ChildMap = DashMap<(usize, usize, usize), SharedBranch>;
+ 
+-fn sigmoid(x: f32) -> f32 {
+-    // Tuned so that ~200 points is very close to 1.0 (default sigmoid_scale = 0.0125)
+-    1.0 / (1.0 + (-p(P::SIGMOID_SCALE) * x).exp())
+-}
+-
+ pub struct MoveNode {
+     move_choice: MoveChoice,
+     total_score: AtomicU32,
+@@ -285,10 +279,10 @@
+         Some(branch_ref.sample(rng))
+     }
+ 
+-    fn rollout(&self, state: &State, root_eval: f32) -> f32 {
++    fn rollout(&self, state: &State, leaf_eval: &LeafEval) -> f32 {
+         let battle_is_over = state.battle_is_over();
+         if battle_is_over == 0.0 {
+-            sigmoid(evaluate(state) - root_eval)
++            leaf_eval.score(state)
+         } else if battle_is_over == -1.0 {
+             0.0
+         } else {
+@@ -319,7 +313,7 @@
+ fn mcts_iteration<R: Rng + ?Sized>(
+     root: &Arc<Node>,
+     state: &mut State,
+-    root_eval: f32,
++    leaf_eval: &LeafEval,
+     rng: &mut R,
+     children: &ChildMap,
+     path: &mut Vec<PathStep>,
+@@ -345,7 +339,7 @@
+                 s2_index,
+             });
+ 
+-            let score = child.rollout(state, root_eval);
++            let score = child.rollout(state, leaf_eval);
+ 
+             Node::backpropagate(path, child, score, state);
+         }
+@@ -359,7 +353,7 @@
+             options.s1[s1_index].remove_virtual_loss();
+             options.s2[s2_index].remove_virtual_loss();
+ 
+-            let score = leaf.rollout(state, root_eval);
++            let score = leaf.rollout(state, leaf_eval);
+ 
+             Node::backpropagate(path, leaf, score, state);
+         }
+@@ -373,7 +367,7 @@
+ 
+ fn run_mcts_loop(
+     root: &Arc<Node>,
+-    root_eval: f32,
++    leaf_eval: &LeafEval,
+     children: Arc<ChildMap>,
+     worker_state: &mut State,
+     started_iterations: Arc<AtomicU32>,
+@@ -388,7 +382,7 @@
+             mcts_iteration(
+                 &root,
+                 worker_state,
+-                root_eval,
++                leaf_eval,
+                 &mut rng,
+                 &children,
+                 &mut path,
+@@ -421,7 +415,8 @@
+     max_iterations: u32,
+     worker_count: usize,
+ ) -> MctsResult {
+-    let root_eval = evaluate(state);
++    let leaf_eval = LeafEval::new(state);
++    let leaf_eval = &leaf_eval;
+     let deadline = Instant::now() + max_time;
+     let root = Node::new_root(side_one_options, side_two_options);
+     let started_iterations = Arc::new(AtomicU32::new(0));
+@@ -443,7 +438,7 @@
+             scope.spawn(move || {
+                 run_mcts_loop(
+                     &root,
+-                    root_eval,
++                    leaf_eval,
+                     children,
+                     &mut worker_state,
+                     started_iterations,
+diff --git a/src/net.rs b/src/net.rs
+--- /dev/null
++++ b/src/net.rs
+@@ -0,0 +1,1110 @@
++//! Optional learned leaf evaluator ("engine v3").
++//!
++//! A small two-layer network over per-Pokemon features with a shared encoder:
++//!   h_p    = ReLU(W_e x_p + b_e)                    (H)    for each alive Pokemon
++//!   own    = sum h_p over side one's alive Pokemon, opp = same for side two
++//!   own_a  = h of side one's active Pokemon (zero if fainted), opp_a likewise
++//!   z      = concat(own, opp, own_a, opp_a, g)      (4H + D_G)
++//!   hidden = ReLU(W_1 z + b_1)                      (H2)
++//!   logit  = w_2 . hidden + b_2 ;  value = sigmoid(logit) = P(side one wins)
++//!
++//! Feature layout: see `x_names()` / `g_names()` (FEATURE_SPEC_VERSION 1). Most of x_p is
++//! one-hot, so W_e x_p is computed by adding the W_e columns of the non-zero entries only
++//! (W_e is stored column-major in memory for this).
++//!
++//! Speed (search path, `Net::logit_search`): kernels are monomorphised for padded widths
++//! 8/16/32/64/128/256 (zero-padded units are exact no-ops); W_1 z is accumulated per slot
++//! (each alive Pokemon contributes sum_j h_j * W_1[:, block(j)], the active Pokemon with
++//! pre-summed pool + active columns); a root cache built once per search lets unchanged
++//! slots (and an unchanged g) reuse the root's numbers, and a per-thread memo reuses slot
++//! contributions seen earlier in the same search. All paths use one summation order, so
++//! `logit_search`, `logit_with(cache)` and the uncached `logit` are bit-identical.
++//!
++//! Model storage / thread safety: the loaded model lives in a `static AtomicPtr<Net>`.
++//! `load` leaks a `Box<Net>` and publishes the pointer with Release ordering; readers
++//! (one Acquire load per search, then a plain `&'static Net`) never lock. `unload` and
++//! re-`load` only swap the pointer and never free the old model, so a search running
++//! on another thread can never see freed memory. The cost is that every load leaks the
++//! previous model (H=32: ~30 KB), which is negligible for "loaded once per process".
++use crate::state::{Pokemon, PokemonStatus, PokemonType, Side, State};
++use crate::engine::state::{PokemonVolatileStatus, Weather};
++#[cfg(not(any(feature = "gen1", feature = "gen2", feature = "gen3")))]
++use crate::engine::state::Terrain;
++use std::convert::TryInto;
++use std::sync::atomic::{AtomicPtr, Ordering};
++
++pub const FEATURE_SPEC_VERSION: u32 = 1;
++pub const FORMAT_VERSION: u32 = 1;
++pub const MAGIC: &[u8; 4] = b"PENN";
++pub const MAX_HIDDEN: usize = 256;
++
++// ---------------- per-Pokemon feature indices (x_p) ----------------
++pub const X_HP: usize = 0;
++pub const X_LEVEL: usize = 1;
++pub const X_STATS: usize = 2; // atk, def, spa, spd, spe  (/300)
++pub const X_TYPES: usize = 7; // 18 multi-hot (Tera-aware)
++pub const X_TERASTALLIZED: usize = 25;
++pub const X_TERA_TYPE: usize = 26; // 18 one-hot, only if !terastallized && side can tera
++pub const X_STATUS: usize = 44; // burn, freeze, paralyze, poison, sleep, toxic
++pub const X_ITEM: usize = 50; // none, heavydutyboots, leftovers, choice, lifeorb, focussash, assaultvest, other
++pub const X_COVERAGE: usize = 58; // 18 multi-hot: types of damaging moves with pp > 0
++pub const X_MAX_BP: usize = 76; // max base power of those moves / 150
++pub const X_N_STATUS_MOVES: usize = 77; // status moves with pp > 0, / 4
++pub const X_IS_ACTIVE: usize = 78;
++pub const X_BOOSTS: usize = 79; // active only: atk, def, spa, spd, spe boosts / 6
++pub const X_SUBSTITUTE: usize = 84; // active only
++pub const X_LEECH_SEED: usize = 85; // active only
++pub const X_CONFUSION: usize = 86; // active only
++pub const D_P: usize = 87;
++
++// ---------------- global feature indices (g) ----------------
++// per side (side one at 0, side two at 10):
++pub const G_SIDE_STRIDE: usize = 10;
++pub const G_STEALTH_ROCK: usize = 0;
++pub const G_SPIKES: usize = 1; // /3
++pub const G_TOXIC_SPIKES: usize = 2; // /2
++pub const G_STICKY_WEB: usize = 3;
++pub const G_REFLECT: usize = 4; // /5
++pub const G_LIGHT_SCREEN: usize = 5; // /5
++pub const G_AURORA_VEIL: usize = 6; // /5
++pub const G_TAILWIND: usize = 7; // /4
++pub const G_CAN_TERA: usize = 8;
++pub const G_ALIVE: usize = 9; // /6
++pub const G_WEATHER: usize = 20; // none, sun(+harsh sun), rain(+heavy rain), sand, snow/hail
++pub const G_TERRAIN: usize = 25; // none, electric, psychic, misty, grassy
++pub const G_TRICK_ROOM: usize = 30; // active flag
++pub const G_TRICK_ROOM_TURNS: usize = 31; // turns remaining / 5 (0 if inactive)
++pub const D_G: usize = 32;
++
++const TYPE_NAMES: [&str; 18] = [
++    "normal", "fire", "water", "electric", "grass", "ice", "fighting", "poison", "ground",
++    "flying", "psychic", "bug", "rock", "ghost", "dragon", "dark", "steel", "fairy",
++];
++
++/// Names of every x_p position, in order.
++pub fn x_names() -> Vec<String> {
++    let mut v: Vec<String> = vec!["hp_frac".into(), "level".into()];
++    for s in ["atk", "def", "spa", "spd", "spe"] {
++        v.push(format!("stat_{}", s));
++    }
++    for t in TYPE_NAMES {
++        v.push(format!("type_{}", t));
++    }
++    v.push("terastallized".into());
++    for t in TYPE_NAMES {
++        v.push(format!("tera_type_{}", t));
++    }
++    for s in ["burn", "freeze", "paralyze", "poison", "sleep", "toxic"] {
++        v.push(format!("status_{}", s));
++    }
++    for s in [
++        "none", "heavydutyboots", "leftovers", "choice", "lifeorb", "focussash", "assaultvest",
++        "other",
++    ] {
++        v.push(format!("item_{}", s));
++    }
++    for t in TYPE_NAMES {
++        v.push(format!("cov_{}", t));
++    }
++    v.push("max_bp".into());
++    v.push("n_status_moves".into());
++    v.push("is_active".into());
++    for s in ["atk", "def", "spa", "spd", "spe"] {
++        v.push(format!("boost_{}", s));
++    }
++    v.push("substitute".into());
++    v.push("leech_seed".into());
++    v.push("confusion".into());
++    debug_assert_eq!(v.len(), D_P);
++    v
++}
++
++/// Names of every g position, in order.
++pub fn g_names() -> Vec<String> {
++    let mut v: Vec<String> = Vec::new();
++    for side in ["s1", "s2"] {
++        for n in [
++            "stealth_rock", "spikes", "toxic_spikes", "sticky_web", "reflect", "light_screen",
++            "aurora_veil", "tailwind", "can_tera", "alive",
++        ] {
++            v.push(format!("{}_{}", side, n));
++        }
++    }
++    for w in ["none", "sun", "rain", "sand", "snow"] {
++        v.push(format!("weather_{}", w));
++    }
++    for t in ["none", "electric", "psychic", "misty", "grassy"] {
++        v.push(format!("terrain_{}", t));
++    }
++    v.push("trick_room".into());
++    v.push("trick_room_turns".into());
++    debug_assert_eq!(v.len(), D_G);
++    v
++}
++
++// ---------------- feature extraction ----------------
++
++/// Sparse feature vector: (index, value) pairs with value != 0, indices strictly increasing.
++pub struct Sparse {
++    pub idx: [u8; SPARSE_CAP],
++    pub val: [f32; SPARSE_CAP],
++    pub len: usize,
++}
++/// At most 15 static + 12 dynamic non-zero entries per Pokemon.
++pub const SPARSE_CAP: usize = 32;
++
++impl Sparse {
++    #[inline(always)]
++    fn new() -> Sparse {
++        Sparse { idx: [0; SPARSE_CAP], val: [0.0; SPARSE_CAP], len: 0 }
++    }
++    #[inline(always)]
++    fn push(&mut self, i: usize, v: f32) {
++        if v != 0.0 {
++            self.idx[self.len] = i as u8;
++            self.val[self.len] = v;
++            self.len += 1;
++        }
++    }
++}
++
++#[inline(always)]
++pub fn is_alive(p: &Pokemon) -> bool {
++    p.hp > 0 && p.id != crate::pokemon::PokemonName::NONE
++}
++
++#[inline(always)]
++fn type_index(t: PokemonType) -> Option<usize> {
++    let i = t as usize;
++    if i < 18 { Some(i) } else { None } // STELLAR / TYPELESS -> none
++}
++
++#[cfg(not(any(feature = "gen1", feature = "gen2", feature = "gen3")))]
++#[inline(always)]
++fn item_class(p: &Pokemon) -> usize {
++    use crate::engine::items::Items;
++    match p.item {
++        Items::NONE => 0,
++        Items::HEAVYDUTYBOOTS => 1,
++        Items::LEFTOVERS => 2,
++        Items::CHOICEBAND | Items::CHOICESPECS | Items::CHOICESCARF => 3,
++        Items::LIFEORB => 4,
++        Items::FOCUSSASH => 5,
++        Items::ASSAULTVEST => 6,
++        _ => 7,
++    }
++}
++#[cfg(any(feature = "gen1", feature = "gen2", feature = "gen3"))]
++#[inline(always)]
++fn item_class(_p: &Pokemon) -> usize {
++    7
++}
++
++#[cfg(not(any(feature = "gen1", feature = "gen2", feature = "gen3")))]
++#[inline(always)]
++pub fn side_can_tera(s: &Side) -> bool {
++    s.can_use_tera()
++}
++#[cfg(any(feature = "gen1", feature = "gen2", feature = "gen3"))]
++#[inline(always)]
++pub fn side_can_tera(_s: &Side) -> bool {
++    false
++}
++
++/// Static part of x_p: features that only change through rare events during a search
++/// (item, types, Tera, stats, forme, pp running out). Pushed in increasing index order.
++#[inline(always)]
++pub fn static_features(p: &Pokemon, out: &mut Sparse) {
++    use crate::choices::MoveCategory;
++    out.push(X_LEVEL, p.level as f32 / 100.0);
++    out.push(X_STATS, p.attack as f32 / 300.0);
++    out.push(X_STATS + 1, p.defense as f32 / 300.0);
++    out.push(X_STATS + 2, p.special_attack as f32 / 300.0);
++    out.push(X_STATS + 3, p.special_defense as f32 / 300.0);
++    out.push(X_STATS + 4, p.speed as f32 / 300.0);
++
++    // current types (Tera-aware): a terastallized Pokemon has exactly its Tera type;
++    // Stellar Tera keeps its current types (Stellar is not one of the 18 type slots).
++    let tera_active = p.terastallized && type_index(p.tera_type).is_some();
++    let mut tmask: u32 = 0;
++    if tera_active {
++        tmask |= 1 << (p.tera_type as u32);
++    } else {
++        if let Some(i) = type_index(p.types.0) {
++            tmask |= 1 << i;
++        }
++        if let Some(i) = type_index(p.types.1) {
++            tmask |= 1 << i;
++        }
++    }
++    let mut m = tmask;
++    while m != 0 {
++        let i = m.trailing_zeros() as usize;
++        out.push(X_TYPES + i, 1.0);
++        m &= m - 1;
++    }
++    if p.terastallized {
++        out.push(X_TERASTALLIZED, 1.0);
++    }
++    out.push(X_ITEM + item_class(p), 1.0);
++
++    let mut cov: u32 = 0;
++    let mut max_bp: f32 = 0.0;
++    let mut n_status: u32 = 0;
++    for mv in [&p.moves.m0, &p.moves.m1, &p.moves.m2, &p.moves.m3] {
++        if mv.id == crate::choices::Choices::NONE || mv.pp <= 0 {
++            continue;
++        }
++        match mv.choice.category {
++            MoveCategory::Physical | MoveCategory::Special => {
++                if let Some(i) = type_index(mv.choice.move_type) {
++                    cov |= 1 << i;
++                }
++                if mv.choice.base_power > max_bp {
++                    max_bp = mv.choice.base_power;
++                }
++            }
++            MoveCategory::Status => n_status += 1,
++            MoveCategory::Switch => {}
++        }
++    }
++    let mut m = cov;
++    while m != 0 {
++        let i = m.trailing_zeros() as usize;
++        out.push(X_COVERAGE + i, 1.0);
++        m &= m - 1;
++    }
++    out.push(X_MAX_BP, max_bp / 150.0);
++    out.push(X_N_STATUS_MOVES, n_status as f32 / 4.0);
++}
++
++/// Dynamic part of x_p: hp, the Tera-type one-hot (it depends on the side's can-Tera
++/// state, which flips for all six slots when any of them terastallizes), status, and the
++/// active-only entries.
++#[inline(always)]
++pub fn dynamic_features(p: &Pokemon, side: &Side, is_active: bool, can_tera: bool, out: &mut Sparse) {
++    let maxhp = if p.maxhp > 0 { p.maxhp as f32 } else { 1.0 };
++    out.push(X_HP, p.hp as f32 / maxhp);
++    if !p.terastallized && can_tera {
++        if let Some(i) = type_index(p.tera_type) {
++            out.push(X_TERA_TYPE + i, 1.0);
++        }
++    }
++    let st = match p.status {
++        PokemonStatus::BURN => Some(0),
++        PokemonStatus::FREEZE => Some(1),
++        PokemonStatus::PARALYZE => Some(2),
++        PokemonStatus::POISON => Some(3),
++        PokemonStatus::SLEEP => Some(4),
++        PokemonStatus::TOXIC => Some(5),
++        PokemonStatus::NONE => None,
++    };
++    if let Some(i) = st {
++        out.push(X_STATUS + i, 1.0);
++    }
++    if is_active {
++        out.push(X_IS_ACTIVE, 1.0);
++        out.push(X_BOOSTS, side.attack_boost as f32 / 6.0);
++        out.push(X_BOOSTS + 1, side.defense_boost as f32 / 6.0);
++        out.push(X_BOOSTS + 2, side.special_attack_boost as f32 / 6.0);
++        out.push(X_BOOSTS + 3, side.special_defense_boost as f32 / 6.0);
++        out.push(X_BOOSTS + 4, side.speed_boost as f32 / 6.0);
++        let v = active_volatile_bits(side);
++        if v & 1 != 0 {
++            out.push(X_SUBSTITUTE, 1.0);
++        }
++        if v & 2 != 0 {
++            out.push(X_LEECH_SEED, 1.0);
++        }
++        if v & 4 != 0 {
++            out.push(X_CONFUSION, 1.0);
++        }
++    }
++}
++
++#[inline(always)]
++fn active_volatile_bits(side: &Side) -> u8 {
++    let vs = &side.volatile_statuses;
++    (vs.contains(&PokemonVolatileStatus::SUBSTITUTE) as u8)
++        | ((vs.contains(&PokemonVolatileStatus::LEECHSEED) as u8) << 1)
++        | ((vs.contains(&PokemonVolatileStatus::CONFUSION) as u8) << 2)
++}
++
++/// Everything the static features depend on, packed into integers (moves of a slot
++/// never change during a search, only their pp, so the move part is the pp > 0 mask).
++/// k0: id (16) | type0 (5) | type1 (5) | terastallized (1) | tera_type (5) | item (8) |
++/// level (8) | pp_mask (4) | valid (1, bit 63); k1: atk, def, spa, spd (16 each); k2: spe.
++#[derive(Clone, Copy, PartialEq)]
++pub struct StaticKey([u64; 3]);
++
++#[inline(always)]
++fn static_key(p: &Pokemon) -> StaticKey {
++    let m = &p.moves;
++    let pp_mask = ((m.m0.pp > 0) as u64)
++        | (((m.m1.pp > 0) as u64) << 1)
++        | (((m.m2.pp > 0) as u64) << 2)
++        | (((m.m3.pp > 0) as u64) << 3);
++    let k0 = (p.id as i16 as u16 as u64)
++        | ((p.types.0 as u64) << 16)
++        | ((p.types.1 as u64) << 21)
++        | ((p.terastallized as u64) << 26)
++        | ((p.tera_type as u64) << 27)
++        | ((p.item as u8 as u64) << 32)
++        | ((p.level as u8 as u64) << 40)
++        | (pp_mask << 48)
++        | (1u64 << 63);
++    let k1 = (p.attack as u16 as u64)
++        | ((p.defense as u16 as u64) << 16)
++        | ((p.special_attack as u16 as u64) << 32)
++        | ((p.special_defense as u16 as u64) << 48);
++    StaticKey([k0, k1, p.speed as u16 as u64])
++}
++
++/// Everything the dynamic features depend on, packed: hp (16) | maxhp (16) | status (3) |
++/// active (1) | can_tera (1) | volatile bits (3) | 5 boosts (4 bits each, +6) | valid (bit 63).
++#[derive(Clone, Copy, PartialEq)]
++pub struct DynKey(u64);
++
++#[inline(always)]
++fn dyn_key(p: &Pokemon, side: &Side, is_active: bool, can_tera: bool) -> DynKey {
++    let mut k = (p.hp as u16 as u64)
++        | ((p.maxhp as u16 as u64) << 16)
++        | ((p.status as u64) << 32)
++        | ((can_tera as u64) << 36)
++        | (1u64 << 63);
++    if is_active {
++        let b = |x: i8| ((x as i64 + 6) as u64) & 0xf;
++        k |= (1u64 << 35)
++            | ((active_volatile_bits(side) as u64) << 37)
++            | (b(side.attack_boost) << 40)
++            | (b(side.defense_boost) << 44)
++            | (b(side.special_attack_boost) << 48)
++            | (b(side.special_defense_boost) << 52)
++            | (b(side.speed_boost) << 56);
++    }
++    DynKey(k)
++}
++
++/// Full x_p (static + dynamic), as sparse entries.
++pub fn pokemon_features(p: &Pokemon, side: &Side, is_active: bool, can_tera: bool, out: &mut Sparse) {
++    out.len = 0;
++    static_features(p, out);
++    dynamic_features(p, side, is_active, can_tera, out);
++}
++
++#[cfg(not(any(feature = "gen1", feature = "gen2", feature = "gen3")))]
++#[inline(always)]
++fn weather_index(w: Weather) -> usize {
++    match w {
++        Weather::NONE => 0,
++        Weather::SUN | Weather::HARSHSUN => 1,
++        Weather::RAIN | Weather::HEAVYRAIN => 2,
++        Weather::SAND => 3,
++        Weather::HAIL | Weather::SNOW => 4,
++    }
++}
++#[cfg(any(feature = "gen1", feature = "gen2", feature = "gen3"))]
++#[inline(always)]
++fn weather_index(w: Weather) -> usize {
++    match w {
++        Weather::SUN => 1,
++        Weather::RAIN => 2,
++        Weather::SAND => 3,
++        Weather::HAIL => 4,
++        _ => 0,
++    }
++}
++
++#[cfg(not(any(feature = "gen1", feature = "gen2", feature = "gen3")))]
++#[inline(always)]
++fn terrain_index(state: &State) -> usize {
++    match state.terrain.terrain_type {
++        Terrain::NONE => 0,
++        Terrain::ELECTRICTERRAIN => 1,
++        Terrain::PSYCHICTERRAIN => 2,
++        Terrain::MISTYTERRAIN => 3,
++        Terrain::GRASSYTERRAIN => 4,
++    }
++}
++#[cfg(any(feature = "gen1", feature = "gen2", feature = "gen3"))]
++#[inline(always)]
++fn terrain_index(_state: &State) -> usize {
++    0
++}
++
++fn side_globals(s: &Side, g: &mut [f32; D_G], base: usize) {
++    let c = &s.side_conditions;
++    g[base + G_STEALTH_ROCK] = if c.stealth_rock > 0 { 1.0 } else { 0.0 };
++    g[base + G_SPIKES] = c.spikes as f32 / 3.0;
++    g[base + G_TOXIC_SPIKES] = c.toxic_spikes as f32 / 2.0;
++    g[base + G_STICKY_WEB] = if c.sticky_web > 0 { 1.0 } else { 0.0 };
++    g[base + G_REFLECT] = c.reflect as f32 / 5.0;
++    g[base + G_LIGHT_SCREEN] = c.light_screen as f32 / 5.0;
++    g[base + G_AURORA_VEIL] = c.aurora_veil as f32 / 5.0;
++    g[base + G_TAILWIND] = c.tailwind as f32 / 4.0;
++    g[base + G_CAN_TERA] = if side_can_tera(s) { 1.0 } else { 0.0 };
++    let alive = s.pokemon.pkmn.iter().filter(|p| is_alive(p)).count();
++    g[base + G_ALIVE] = alive as f32 / 6.0;
++}
++
++/// Everything g depends on, packed: one word of 8 side conditions per side, plus
++/// weather, terrain, trick room (+turns), can_tera and alive count of both sides.
++#[derive(Clone, Copy, PartialEq)]
++pub struct GlobalKey([u64; 3]);
++
++#[inline(always)]
++fn side_word(s: &Side) -> u64 {
++    let c = &s.side_conditions;
++    let v = |x: i8| x as u8 as u64;
++    v(c.stealth_rock)
++        | (v(c.spikes) << 8)
++        | (v(c.toxic_spikes) << 16)
++        | (v(c.sticky_web) << 24)
++        | (v(c.reflect) << 32)
++        | (v(c.light_screen) << 40)
++        | (v(c.aurora_veil) << 48)
++        | (v(c.tailwind) << 56)
++}
++
++#[inline(always)]
++fn global_key(state: &State, can_tera: [bool; 2], alive: [u32; 2]) -> GlobalKey {
++    let w0 = side_word(&state.side_one);
++    let w1 = side_word(&state.side_two);
++    let extra = (weather_index(state.weather.weather_type) as u64)
++        | ((terrain_index(state) as u64) << 4)
++        | ((state.trick_room.active as u64) << 8)
++        | ((state.trick_room.turns_remaining as u8 as u64) << 16)
++        | ((can_tera[0] as u64) << 24)
++        | ((can_tera[1] as u64) << 25)
++        | ((alive[0] as u64) << 32)
++        | ((alive[1] as u64) << 40)
++        | (1u64 << 63);
++    GlobalKey([w0, w1, extra])
++}
++
++/// The global vector g.
++pub fn global_features(state: &State) -> [f32; D_G] {
++    let mut g = [0.0f32; D_G];
++    side_globals(&state.side_one, &mut g, 0);
++    side_globals(&state.side_two, &mut g, G_SIDE_STRIDE);
++    g[G_WEATHER + weather_index(state.weather.weather_type)] = 1.0;
++    g[G_TERRAIN + terrain_index(state)] = 1.0;
++    if state.trick_room.active {
++        g[G_TRICK_ROOM] = 1.0;
++        g[G_TRICK_ROOM_TURNS] = state.trick_room.turns_remaining as f32 / 5.0;
++    }
++    g
++}
++
++/// Dense features exactly as the network sees them (for the Python binding / training).
++pub struct DenseFeatures {
++    pub x: Vec<[f32; D_P]>, // 12 slots: side one P0..P5 then side two P0..P5; zeros if not alive
++    pub alive: [bool; 12],
++    pub active: [bool; 12],
++    pub g: [f32; D_G],
++}
++
++pub fn dense_features(state: &State) -> DenseFeatures {
++    let mut x = vec![[0.0f32; D_P]; 12];
++    let mut alive = [false; 12];
++    let mut active = [false; 12];
++    let mut sp = Sparse::new();
++    for (si, side) in [&state.side_one, &state.side_two].iter().enumerate() {
++        let can_tera = side_can_tera(side);
++        let ai = side.active_index as usize;
++        for i in 0..6 {
++            let slot = si * 6 + i;
++            active[slot] = i == ai;
++            let p = &side.pokemon.pkmn[i];
++            if !is_alive(p) {
++                continue;
++            }
++            alive[slot] = true;
++            pokemon_features(p, side, i == ai, can_tera, &mut sp);
++            for k in 0..sp.len {
++                x[slot][sp.idx[k] as usize] = sp.val[k];
++            }
++        }
++    }
++    DenseFeatures { x, alive, active, g: global_features(state) }
++}
++
++// ---------------- the network ----------------
++
++type LogitFn = fn(&Net, &State, Option<&RootCache>, Option<&mut SlotCache>) -> f32;
++type RootFn = fn(&Net, &State) -> RootCache;
++
++/// Supported internal (padded) widths. H and H2 from the file are each rounded up to the
++/// next of these; padded units have zero weights and zero bias, so they are exactly 0
++/// after ReLU and add exact zeros: the result is the same function as the unpadded net.
++const PAD_SIZES: [usize; 6] = [8, 16, 32, 64, 128, 256];
++
++pub struct Net {
++    /// H and H2 as given in the model file.
++    pub h: usize,
++    pub h2: usize,
++    /// Padded widths actually used by the kernels.
++    hp: usize,
++    hp2: usize,
++    we_t: Vec<f32>, // D_P x hp, column i of W_e at [i*hp .. (i+1)*hp]
++    be: Vec<f32>,   // hp
++    // Per-slot W_1 columns, [side][active][j] -> hp2 floats at ((side*2+active)*hp + j)*hp2:
++    // bench Pokemon use the pool column W_1[:, side*H + j]; the active Pokemon uses the
++    // pre-summed pool + active column f32(W_1[:, side*H + j] + W_1[:, (2+side)*H + j]).
++    w1_slot: Vec<f32>,
++    w1_g: Vec<f32>, // D_G x hp2, column i of the g block of W_1
++    b1: Vec<f32>,   // hp2
++    w2: Vec<f32>,   // hp2
++    b2: f32,
++    logit_fn: LogitFn,
++    root_fn: RootFn,
++}
++
++/// Root-state cache, built once per search (immutable afterwards, so it is shared freely
++/// between search threads). For each of the 12 slots it stores the static key and the
++/// partial encoder sum b_e + W_e x_static, and the dynamic key and the slot's finished
++/// contribution to W_1 z. A leaf slot whose keys equal the root's reuses the contribution
++/// (H2 additions); if only the dynamic key differs it starts from the partial sum.
++/// The cached numbers are produced by exactly the same code and summation order as an
++/// uncached evaluation, so cached and uncached logits are bit-identical.
++pub struct RootCache {
++    search_id: u64,
++    skey: [StaticKey; 12], // all-zero (no valid bit) for dead slots
++    dkey: [DynKey; 12],
++    partial: Vec<f32>, // 12 x hp
++    contrib: Vec<f32>, // 12 x hp2
++    gkey: GlobalKey,
++    gcontrib: Vec<f32>, // hp2: sum_i g_i W_1[:, 4H+i] of the root
++}
++
++/// Per-thread memo of recent slot contributions within one search: per slot a
++/// direct-mapped table of SLOT_WAYS entries keyed by the full (static, dynamic) key.
++/// MCTS revisits the same subtrees, so the same (slot, hp, status, boosts, ...) recurs
++/// across iterations. Entries hold the exact contribution computed by `slot_eval`, so
++/// reusing one is bit-identical to recomputing it. Lives in a thread_local and is reset
++/// whenever a new search (new search_id) or a different padded width is seen.
++pub const SLOT_WAYS: usize = 16;
++pub struct SlotCache {
++    search_id: u64,
++    hp2: usize,
++    keys: Vec<(StaticKey, DynKey)>, // 12 * SLOT_WAYS; all-zero = empty
++    contrib: Vec<f32>,                       // 12 * SLOT_WAYS * hp2
++}
++
++impl SlotCache {
++    fn reset(&mut self, search_id: u64, hp2: usize) {
++        self.search_id = search_id;
++        self.hp2 = hp2;
++        self.keys.clear();
++        self.keys.resize(12 * SLOT_WAYS, (StaticKey([0; 3]), DynKey(0)));
++        self.contrib.resize(12 * SLOT_WAYS * hp2, 0.0);
++    }
++}
++
++thread_local! {
++    static SCRATCH: std::cell::RefCell<SlotCache> = std::cell::RefCell::new(SlotCache {
++        search_id: u64::MAX,
++        hp2: 0,
++        keys: Vec::new(),
++        contrib: Vec::new(),
++    });
++}
++
++static SEARCH_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++#[inline(always)]
++fn slot_hash(sk: &StaticKey, dk: &DynKey) -> usize {
++    let x = dk.0 ^ sk.0[0].rotate_left(17) ^ sk.0[1].rotate_left(41) ^ sk.0[2];
++    (x.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 60) as usize // top 4 bits: 0..15 == SLOT_WAYS
++}
++
++/// G = sum over non-zero g_i (index order) of g_i * W_1[:, 4H+i], accumulated from zero.
++#[inline(always)]
++fn global_contrib<const H2: usize>(net: &Net, state: &State) -> [f32; H2] {
++    let g = global_features(state);
++    let mut acc = [0.0f32; H2];
++    for i in 0..D_G {
++        let gi = g[i];
++        if gi != 0.0 {
++            axpy(&mut acc, gi, col::<H2>(&net.w1_g, i));
++        }
++    }
++    acc
++}
++
++#[inline(always)]
++fn col<const N: usize>(v: &[f32], i: usize) -> &[f32; N] {
++    v[i * N..(i + 1) * N].try_into().unwrap()
++}
++
++#[inline(always)]
++fn axpy<const N: usize>(y: &mut [f32; N], a: f32, x: &[f32; N]) {
++    for i in 0..N {
++        y[i] += a * x[i];
++    }
++}
++
++#[inline(always)]
++fn add_into<const N: usize>(y: &mut [f32; N], x: &[f32; N]) {
++    for i in 0..N {
++        y[i] += x[i];
++    }
++}
++
++/// One alive slot: h = relu(partial + W_e x_dynamic) with partial = b_e + W_e x_static
++/// (taken from the cache when given), then c = sum_j h_j * w1_slot[side][active][j].
++#[inline(always)]
++fn slot_eval<const H: usize, const H2: usize>(
++    net: &Net,
++    p: &Pokemon,
++    side: &Side,
++    si: usize,
++    is_active: bool,
++    can_tera: bool,
++    cached_partial: Option<&[f32; H]>,
++    partial: &mut [f32; H],
++    c: &mut [f32; H2],
++) {
++    let mut sp = Sparse::new();
++    match cached_partial {
++        Some(cp) => *partial = *cp,
++        None => {
++            *partial = *col::<H>(&net.be, 0);
++            static_features(p, &mut sp);
++            for k in 0..sp.len {
++                axpy(partial, sp.val[k], col::<H>(&net.we_t, sp.idx[k] as usize));
++            }
++            sp.len = 0;
++        }
++    }
++    let mut hv = *partial;
++    dynamic_features(p, side, is_active, can_tera, &mut sp);
++    for k in 0..sp.len {
++        axpy(&mut hv, sp.val[k], col::<H>(&net.we_t, sp.idx[k] as usize));
++    }
++    *c = [0.0; H2];
++    let base = (si * 2 + is_active as usize) * H;
++    for j in 0..H {
++        let a = hv[j];
++        if a > 0.0 {
++            // ReLU: only positive units contribute
++            axpy(c, a, col::<H2>(&net.w1_slot, base + j));
++        }
++    }
++}
++
++fn root_k<const H: usize, const H2: usize>(net: &Net, state: &State) -> RootCache {
++    let mut rc = RootCache {
++        search_id: SEARCH_ID.fetch_add(1, Ordering::Relaxed),
++        skey: [StaticKey([0; 3]); 12],
++        dkey: [DynKey(0); 12],
++        partial: vec![0.0; 12 * H],
++        contrib: vec![0.0; 12 * H2],
++        gkey: GlobalKey([0; 3]),
++        gcontrib: vec![0.0; H2],
++    };
++    let mut can_tera = [false; 2];
++    let mut alive = [0u32; 2];
++    for (si, side) in [&state.side_one, &state.side_two].iter().enumerate() {
++        can_tera[si] = side_can_tera(side);
++        let ai = side.active_index as usize;
++        for i in 0..6 {
++            let p = &side.pokemon.pkmn[i];
++            if !is_alive(p) {
++                continue;
++            }
++            alive[si] += 1;
++            let slot = si * 6 + i;
++            let mut partial = [0.0f32; H];
++            let mut c = [0.0f32; H2];
++            slot_eval::<H, H2>(net, p, side, si, i == ai, can_tera[si], None, &mut partial, &mut c);
++            rc.partial[slot * H..(slot + 1) * H].copy_from_slice(&partial);
++            rc.contrib[slot * H2..(slot + 1) * H2].copy_from_slice(&c);
++            rc.skey[slot] = static_key(p);
++            rc.dkey[slot] = dyn_key(p, side, i == ai, can_tera[si]);
++        }
++    }
++    rc.gkey = global_key(state, can_tera, alive);
++    rc.gcontrib.copy_from_slice(&global_contrib::<H2>(net, state));
++    rc
++}
++
++/// Canonical evaluation order (identical with or without caches): hidden = b_1; for side
++/// one P0..P5 then side two P0..P5, if alive: hidden += contribution(slot); then
++/// hidden += G with G = sum of g_i * W_1[:, 4H+i] over non-zero g_i in index order
++/// (accumulated from zero); logit = b_2 + sum_k relu(hidden_k) * w_2[k] in k order.
++fn logit_k<const H: usize, const H2: usize>(
++    net: &Net,
++    state: &State,
++    cache: Option<&RootCache>,
++    mut scratch: Option<&mut SlotCache>,
++) -> f32 {
++    let mut hid = *col::<H2>(&net.b1, 0);
++    let mut can_tera = [false; 2];
++    let mut alive = [0u32; 2];
++    for (si, side) in [&state.side_one, &state.side_two].iter().enumerate() {
++        can_tera[si] = side_can_tera(side);
++        let ai = side.active_index as usize;
++        for i in 0..6 {
++            let p = &side.pokemon.pkmn[i];
++            if !is_alive(p) {
++                continue;
++            }
++            alive[si] += 1;
++            let slot = si * 6 + i;
++            let is_active = i == ai;
++            let mut cached_partial: Option<&[f32; H]> = None;
++            if let Some(rc) = cache {
++                let sk = static_key(p);
++                let dk = dyn_key(p, side, is_active, can_tera[si]);
++                if rc.skey[slot] == sk {
++                    if rc.dkey[slot] == dk {
++                        add_into(&mut hid, col::<H2>(&rc.contrib, slot));
++                        continue;
++                    }
++                    cached_partial = Some(col::<H>(&rc.partial, slot));
++                }
++                if let Some(sc) = scratch.as_deref_mut() {
++                    let e = slot * SLOT_WAYS + slot_hash(&sk, &dk);
++                    if sc.keys[e] == (sk, dk) {
++                        add_into(&mut hid, col::<H2>(&sc.contrib, e));
++                        continue;
++                    }
++                    let mut partial = [0.0f32; H];
++                    let mut c = [0.0f32; H2];
++                    slot_eval::<H, H2>(net, p, side, si, is_active, can_tera[si], cached_partial, &mut partial, &mut c);
++                    add_into(&mut hid, &c);
++                    sc.keys[e] = (sk, dk);
++                    sc.contrib[e * H2..(e + 1) * H2].copy_from_slice(&c);
++                    continue;
++                }
++            }
++            let mut partial = [0.0f32; H];
++            let mut c = [0.0f32; H2];
++            slot_eval::<H, H2>(net, p, side, si, is_active, can_tera[si], cached_partial, &mut partial, &mut c);
++            add_into(&mut hid, &c);
++        }
++    }
++    match cache {
++        Some(rc) if rc.gkey == global_key(state, can_tera, alive) => {
++            add_into(&mut hid, col::<H2>(&rc.gcontrib, 0));
++        }
++        _ => {
++            let gc = global_contrib::<H2>(net, state);
++            add_into(&mut hid, &gc);
++        }
++    }
++    let w2 = col::<H2>(&net.w2, 0);
++    let mut logit = net.b2;
++    for k in 0..H2 {
++        if hid[k] > 0.0 {
++            logit += hid[k] * w2[k];
++        }
++    }
++    logit
++}
++
++fn pick_kernels(hp: usize, hp2: usize) -> (LogitFn, RootFn) {
++    macro_rules! by_h2 {
++        ($H:literal) => {
++            match hp2 {
++                8 => (logit_k::<$H, 8> as LogitFn, root_k::<$H, 8> as RootFn),
++                16 => (logit_k::<$H, 16> as LogitFn, root_k::<$H, 16> as RootFn),
++                32 => (logit_k::<$H, 32> as LogitFn, root_k::<$H, 32> as RootFn),
++                64 => (logit_k::<$H, 64> as LogitFn, root_k::<$H, 64> as RootFn),
++                128 => (logit_k::<$H, 128> as LogitFn, root_k::<$H, 128> as RootFn),
++                _ => (logit_k::<$H, 256> as LogitFn, root_k::<$H, 256> as RootFn),
++            }
++        };
++    }
++    match hp {
++        8 => by_h2!(8),
++        16 => by_h2!(16),
++        32 => by_h2!(32),
++        64 => by_h2!(64),
++        128 => by_h2!(128),
++        _ => by_h2!(256),
++    }
++}
++
++fn pad_size(n: usize) -> usize {
++    *PAD_SIZES.iter().find(|&&s| s >= n).unwrap()
++}
++
++impl Net {
++    pub fn z_size(&self) -> usize {
++        4 * self.h + D_G
++    }
++
++    /// Internal padded widths (hp, hp2).
++    pub fn padded(&self) -> (usize, usize) {
++        (self.hp, self.hp2)
++    }
++
++    /// Parse a model file (format: see REPORT.md / net_reference.py).
++    pub fn from_bytes(b: &[u8]) -> Result<Net, String> {
++        if b.len() < 28 || &b[0..4] != MAGIC {
++            return Err("not a poke-engine net file (bad magic)".into());
++        }
++        let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
++        let (fmt, spec, dp, dg, h, h2) = (u(4), u(8), u(12), u(16), u(20) as usize, u(24) as usize);
++        if fmt != FORMAT_VERSION {
++            return Err(format!("format version {} != {}", fmt, FORMAT_VERSION));
++        }
++        if spec != FEATURE_SPEC_VERSION {
++            return Err(format!("feature spec version {} != {}", spec, FEATURE_SPEC_VERSION));
++        }
++        if dp as usize != D_P || dg as usize != D_G {
++            return Err(format!("input sizes D_P={} D_G={} != engine {} {}", dp, dg, D_P, D_G));
++        }
++        if h == 0 || h2 == 0 || h > MAX_HIDDEN || h2 > MAX_HIDDEN {
++            return Err(format!("hidden sizes H={} H2={} must be in 1..={}", h, h2, MAX_HIDDEN));
++        }
++        let z = 4 * h + D_G;
++        let n_floats = h * D_P + h + h2 * z + h2 + h2 + 1;
++        if b.len() != 28 + 4 * n_floats {
++            return Err(format!("file size {} != expected {}", b.len(), 28 + 4 * n_floats));
++        }
++        let mut off = 28;
++        let mut take = |n: usize| -> Vec<f32> {
++            let v: Vec<f32> = (0..n)
++                .map(|k| {
++                    let o = off + 4 * k;
++                    f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
++                })
++                .collect();
++            off += 4 * n;
++            v
++        };
++        let we = take(h * D_P); // row-major [H][D_P]
++        let be_raw = take(h);
++        let w1 = take(h2 * z); // row-major [H2][Z]
++        let b1_raw = take(h2);
++        let w2_raw = take(h2);
++        let b2 = take(1)[0];
++        let all_finite = we.iter().chain(&be_raw).chain(&w1).chain(&b1_raw).chain(&w2_raw).all(|x| x.is_finite())
++            && b2.is_finite();
++        if !all_finite {
++            return Err("model contains non-finite weights".into());
++        }
++        let (hp, hp2) = (pad_size(h), pad_size(h2));
++        let mut we_t = vec![0.0f32; D_P * hp];
++        for j in 0..h {
++            for i in 0..D_P {
++                we_t[i * hp + j] = we[j * D_P + i];
++            }
++        }
++        let mut be = vec![0.0f32; hp];
++        be[..h].copy_from_slice(&be_raw);
++        let w = |k: usize, i: usize| w1[k * z + i]; // W_1[k][i]
++        let mut w1_slot = vec![0.0f32; 4 * hp * hp2];
++        for side in 0..2 {
++            for active in 0..2 {
++                for j in 0..h {
++                    let base = ((side * 2 + active) * hp + j) * hp2;
++                    for k in 0..h2 {
++                        let pool = w(k, side * h + j);
++                        w1_slot[base + k] = if active == 1 { pool + w(k, (2 + side) * h + j) } else { pool };
++                    }
++                }
++            }
++        }
++        let mut w1_g = vec![0.0f32; D_G * hp2];
++        for i in 0..D_G {
++            for k in 0..h2 {
++                w1_g[i * hp2 + k] = w(k, 4 * h + i);
++            }
++        }
++        let mut b1 = vec![0.0f32; hp2];
++        b1[..h2].copy_from_slice(&b1_raw);
++        let mut w2 = vec![0.0f32; hp2];
++        w2[..h2].copy_from_slice(&w2_raw);
++        let (logit_fn, root_fn) = pick_kernels(hp, hp2);
++        Ok(Net { h, h2, hp, hp2, we_t, be, w1_slot, w1_g, b1, w2, b2, logit_fn, root_fn })
++    }
++
++    /// Build the root cache for a search (see RootCache).
++    pub fn root_cache(&self, state: &State) -> RootCache {
++        (self.root_fn)(self, state)
++    }
++
++    /// The network's logit for P(side one wins), optionally reusing a root cache
++    /// (bit-identical either way).
++    #[inline(always)]
++    pub fn logit_with(&self, state: &State, cache: Option<&RootCache>) -> f32 {
++        (self.logit_fn)(self, state, cache, None)
++    }
++
++    /// The search's leaf evaluation: root cache plus this thread's slot memo
++    /// (bit-identical to `logit(state)`).
++    #[inline(always)]
++    pub fn logit_search(&self, state: &State, cache: &RootCache) -> f32 {
++        SCRATCH.with(|sc| {
++            let mut sc = sc.borrow_mut();
++            if sc.search_id != cache.search_id || sc.hp2 != self.hp2 {
++                sc.reset(cache.search_id, self.hp2);
++            }
++            (self.logit_fn)(self, state, Some(cache), Some(&mut sc))
++        })
++    }
++
++    pub fn logit(&self, state: &State) -> f32 {
++        self.logit_with(state, None)
++    }
++
++    #[inline(always)]
++    pub fn value(&self, state: &State) -> f32 {
++        sigmoid1(self.logit(state))
++    }
++}
++
++#[inline(always)]
++pub fn sigmoid1(x: f32) -> f32 {
++    1.0 / (1.0 + (-x).exp())
++}
++
++static NET: AtomicPtr<Net> = AtomicPtr::new(std::ptr::null_mut());
++
++/// Load (or replace) the process-wide model. The previous model, if any, is leaked
++/// on purpose (see module docs).
++pub fn load_from_bytes(b: &[u8]) -> Result<(usize, usize), String> {
++    let net = Net::from_bytes(b)?;
++    let dims = (net.h, net.h2);
++    let ptr = Box::into_raw(Box::new(net));
++    NET.store(ptr, Ordering::Release);
++    Ok(dims)
++}
++
++pub fn load(path: &str) -> Result<(usize, usize), String> {
++    let b = std::fs::read(path).map_err(|e| format!("{}: {}", path, e))?;
++    load_from_bytes(&b)
++}
++
++pub fn unload() {
++    NET.store(std::ptr::null_mut(), Ordering::Release);
++}
++
++/// The current model, if any. One atomic load; call once per search.
++#[inline(always)]
++pub fn current() -> Option<&'static Net> {
++    let p = NET.load(Ordering::Acquire);
++    if p.is_null() {
++        None
++    } else {
++        // never freed after publication -> 'static is sound
++        Some(unsafe { &*p })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn model_bytes(h: usize, h2: usize, seed: u64, pad_to: Option<(usize, usize)>) -> Vec<u8> {
++        // deterministic pseudo-random weights; with pad_to, the same net embedded in a
++        // larger zero-padded one (extra units have zero weights)
++        let (fh, fh2) = pad_to.unwrap_or((h, h2));
++        let mut x = seed;
++        let mut rnd = || {
++            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++            ((x >> 33) as f32 / (1u64 << 31) as f32) - 0.5
++        };
++        let z = 4 * h + D_G;
++        let fz = 4 * fh + D_G;
++        let we: Vec<f32> = (0..h * D_P).map(|_| rnd()).collect();
++        let be: Vec<f32> = (0..h).map(|_| rnd()).collect();
++        let w1: Vec<f32> = (0..h2 * z).map(|_| rnd() * 0.3).collect();
++        let b1: Vec<f32> = (0..h2).map(|_| rnd()).collect();
++        let w2: Vec<f32> = (0..h2).map(|_| rnd()).collect();
++        let b2 = rnd();
++        let mut out = Vec::new();
++        out.extend_from_slice(MAGIC);
++        for v in [FORMAT_VERSION, FEATURE_SPEC_VERSION, D_P as u32, D_G as u32, fh as u32, fh2 as u32] {
++            out.extend_from_slice(&v.to_le_bytes());
++        }
++        let mut put = |v: f32| out.extend_from_slice(&v.to_le_bytes());
++        for j in 0..fh {
++            for i in 0..D_P {
++                put(if j < h { we[j * D_P + i] } else { 0.0 });
++            }
++        }
++        for j in 0..fh {
++            put(if j < h { be[j] } else { 0.0 });
++        }
++        // W_1 columns: blocks own/opp/own_a/opp_a of width fh, then g
++        for k in 0..fh2 {
++            for i in 0..fz {
++                let v = if k >= h2 {
++                    0.0
++                } else if i < 4 * fh {
++                    let (blk, j) = (i / fh, i % fh);
++                    if j < h { w1[k * z + blk * h + j] } else { 0.0 }
++                } else {
++                    w1[k * z + 4 * h + (i - 4 * fh)]
++                };
++                put(v);
++            }
++        }
++        for k in 0..fh2 {
++            put(if k < h2 { b1[k] } else { 0.0 });
++        }
++        for k in 0..fh2 {
++            put(if k < h2 { w2[k] } else { 0.0 });
++        }
++        put(b2);
++        out
++    }
++
++    fn test_state() -> State {
++        let mut s = State::default();
++        s.side_one.pokemon.pkmn[0].id = crate::pokemon::PokemonName::PIKACHU;
++        s.side_one.pokemon.pkmn[1].id = crate::pokemon::PokemonName::BULBASAUR;
++        s.side_two.pokemon.pkmn[0].id = crate::pokemon::PokemonName::CHARMANDER;
++        s.side_two.pokemon.pkmn[3].id = crate::pokemon::PokemonName::SQUIRTLE;
++        s
++    }
++
++    #[test]
++    fn rejects_bad_files() {
++        let b = model_bytes(8, 8, 1, None);
++        assert!(Net::from_bytes(&b).is_ok());
++        assert!(Net::from_bytes(&b[..b.len() - 4]).is_err());
++        let mut v = b.clone();
++        v[8] = 2; // feature spec version
++        assert!(Net::from_bytes(&v).is_err());
++        let mut v = b.clone();
++        v[0] = b'X';
++        assert!(Net::from_bytes(&v).is_err());
++    }
++
++    #[test]
++    fn cached_equals_uncached_and_padding_is_exact() {
++        let net = Net::from_bytes(&model_bytes(5, 3, 7, None)).unwrap();
++        assert_eq!(net.padded(), (8, 8));
++        let wide = Net::from_bytes(&model_bytes(5, 3, 7, Some((8, 8)))).unwrap();
++        let root = test_state();
++        let rc = net.root_cache(&root);
++        let mut leaf = test_state();
++        for step in 0..6 {
++            match step {
++                1 => leaf.side_two.pokemon.pkmn[0].hp -= 30,
++                2 => leaf.side_one.attack_boost = 2,
++                3 => leaf.side_one.pokemon.pkmn[1].status = PokemonStatus::BURN,
++                4 => leaf.side_two.side_conditions.stealth_rock = 1,
++                5 => leaf.side_one.pokemon.pkmn[0].terastallized = true,
++                _ => {}
++            }
++            let a = net.logit(&leaf);
++            assert_eq!(a.to_bits(), net.logit_with(&leaf, Some(&rc)).to_bits());
++            assert_eq!(a.to_bits(), net.logit_search(&leaf, &rc).to_bits());
++            assert_eq!(a.to_bits(), net.logit_search(&leaf, &rc).to_bits()); // memo hit
++            assert_eq!(a.to_bits(), wide.logit(&leaf).to_bits());
++        }
++    }
++
++    #[test]
++    fn feature_names_match_sizes() {
++        assert_eq!(x_names().len(), D_P);
++        assert_eq!(g_names().len(), D_G);
++    }
++}
+diff --git a/src/params.rs b/src/params.rs
+--- a/src/params.rs
++++ b/src/params.rs
+@@ -82,6 +82,11 @@
+     // 0 skips the term entirely, so the defaults cost nothing.
+     FASTER = "faster": 0.0,
+     DAMAGE = "damage": 0.0,
++    // learned leaf evaluator (engine v3, see net.rs). net_mix = 0 (default) skips all
++    // network work, so the search is bit-identical to v2. net_relative: 0 -> net term is
++    // sigmoid(logit(leaf)); != 0 -> sigmoid(logit(leaf) - logit(root)).
++    NET_MIX = "net_mix": 0.0,
++    NET_RELATIVE = "net_relative": 0.0,
+ }
+ 
+ #[inline(always)]
