@@ -13,11 +13,11 @@ import subprocess
 import sys
 import time
 from cynthia.data.collect import atomic
-from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+from cynthia.eval.gate import tracker_gate_passes
 from cynthia.eval.statistics import wilson,paired_interval
 
 ROOT=Path(__file__).resolve().parents[1]
-SOURCES=['cynthia/eval/compute.py','scripts/benchmark_snow_parallel_v134.py','scripts/benchmark_snow_child_v134.py','scripts/paired_server_hook_offset.cjs','scripts/register_offset_hook.cjs','cynthia/eval/statistics.py','cynthia/eval/gates.py','cynthia/eval/snow_gate_v133.py','runs/tracker/snow_input_gate_v133.json','cynthia/battle/borrowed_items_v32.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','cynthia/eval/ability_gate_v106.py','runs/tracker/ability_effects_gate_v106.json','cynthia/eval/supported_input_gate_v63.py','runs/tracker/supported_input_gate_v63.json']
+SOURCES=['cynthia/eval/compute.py','scripts/benchmark_snow_parallel_v134.py','scripts/benchmark_snow_child_v134.py','scripts/paired_server_hook_offset.cjs','scripts/register_offset_hook.cjs','cynthia/eval/statistics.py','cynthia/eval/gate.py','runs/tracker/snow_input_gate_v133.json','cynthia/battle/borrowed_items_v32.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','runs/tracker/ability_effects_gate_v106.json','runs/tracker/supported_input_gate_v63.json']
 
 
 def read(path):
@@ -27,7 +27,7 @@ def read(path):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--games',type=int,default=400);p.add_argument('--pair-offset',type=int,default=0);p.add_argument('--purpose',choices=['floor-parity','final-demo','smoke'],default='final-demo');p.add_argument('--partitions',type=int,default=4);p.add_argument('--base-port',type=int,default=8010);p.add_argument('--policy',choices=['supported'],default='supported');p.add_argument('--checkpoint');p.add_argument('--native-target');p.add_argument('--opponent-search-ms',type=int);p.add_argument('--opponent-log-level',choices=['ERROR','INFO','DEBUG'],default='INFO');p.add_argument('--budget-ms',type=int,default=10);p.add_argument('--deadline-ms',type=int,default=100);p.add_argument('--worlds',type=int,default=1);p.add_argument('--adaptive',action='store_true');p.add_argument('--choice',choices=['argmax','weighted'],default='argmax');p.add_argument('--max-seconds',type=int,default=10800);p.add_argument('--output',default='runs/eval/supported_k1_500_vs_foulplay_400.json');a=p.parse_args()
-    from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+    from cynthia.eval.gate import tracker_gate_passes
     if not tracker_gate_passes():raise RuntimeError('Corrected tracker gate required before any benchmark')
     if a.pair_offset<0:p.error('Pair offset must be nonnegative')
     if a.partitions<1 or a.games%(2*a.partitions):p.error('Games must be divisible by twice the positive partition count')

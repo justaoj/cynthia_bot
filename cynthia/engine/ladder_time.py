@@ -6,6 +6,7 @@ from cynthia.engine.snow_state_v130 import SnowAbilityDamageFloor
 from cynthia.engine.time_manager import TimeManager
 
 from cynthia.engine.ladder_clock import TimerBank,ladder_cap,visit_gap
+from cynthia.client.decision_trace import merge_phases
 
 
 class LadderFloor(SnowAbilityDamageFloor):
@@ -65,5 +66,6 @@ class LadderFloor(SnowAbilityDamageFloor):
                 'ladder_probe_ms':probe,'ladder_gap':gap,'ladder_extended':extended,'ladder_forced':forced,
                 'ladder_total_ms':prepaid+elapsed*1000,'ladder_phase_native_ms':[p.get('native_ms_requested',0) for p in phases],
                 'ladder_world_seeds':[p.get('world_seeds',[]) for p in phases],'configured_aggregate_budget_ms':cap}
+            self.last_diagnostics.update(merge_phases(phases))
             self.bank.spent(elapsed);return action
         finally:self.time=original

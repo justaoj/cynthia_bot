@@ -28,6 +28,12 @@ class Actor:
   finally:
    self.proc.stdin.close();self.proc.stdout.close();self.selector.close();self.error=self.proc.stderr.read();self.proc.stderr.close()
 
+SLOT_FIELDS={'slots':np.float32,'slot_species':np.int64,'slot_moves':np.int64,'slot_items':np.int64,'slot_abilities':np.int64,'action_moves':np.int64,'action_species':np.int64}
+def slot_arrays(data):
+ """v3 slot features, saved only when every row of the battle has them."""
+ if not data or not all('slots' in r for r in data):return {}
+ return {k:np.asarray([r[k] for r in data],dtype=t) for k,t in SLOT_FIELDS.items()}
+
 def read_rows(p):
  if not p.exists():return []
  lines=p.read_text().splitlines();rows=[]
@@ -82,7 +88,7 @@ def collect_game(task):
    # Entire battles are assigned together; held-out positions never train.
    split_number=int(hashlib.sha256(f'expert:{seed}'.encode()).hexdigest()[:8],16)%10;split='train' if split_number<8 else 'validation' if split_number==8 else 'test'
    path=out/'labels.npz';tmp=out/'labels.tmp.npz'
-   np.savez_compressed(tmp,state=np.asarray([r['state'] for r in data],dtype=np.float32),actions=np.asarray([r['actions'] for r in data],dtype=np.float32),mask=np.asarray([r['mask'] for r in data],dtype=bool),target=np.asarray([r['target'] for r in data],dtype=np.float32),value=np.asarray(value,dtype=np.float32),split=np.full(len(data),split),battle_id=np.full(len(data),f'expert:{seed}'))
+   np.savez_compressed(tmp,state=np.asarray([r['state'] for r in data],dtype=np.float32),actions=np.asarray([r['actions'] for r in data],dtype=np.float32),mask=np.asarray([r['mask'] for r in data],dtype=bool),target=np.asarray([r['target'] for r in data],dtype=np.float32),value=np.asarray(value,dtype=np.float32),split=np.full(len(data),split),battle_id=np.full(len(data),f'expert:{seed}'),**slot_arrays(data))
    tmp.replace(path);report={'finished':True,'gameid':gameid,'seed':seed,'init':init,'positions':len(data),'split':split,'winner':winner,'turns':state['turn'],'label_sha256':digest(path),'native_sha256':NATIVE_SHA,'teacher_ms':2000,'worlds':4,'threads':1,'seconds_this_session':time.time()-started,'metrics':front['metrics']};atomic(out/'complete.json',report);return report
  finally:
   for i,a in enumerate(actors):
@@ -92,7 +98,7 @@ def collect_game(task):
 def run(output,target):
  out=ROOT/output;out.mkdir(parents=True,exist_ok=True);lock=(out/'run.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  if (out/'report.json').exists():return json.loads((out/'report.json').read_text())
- from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+ from cynthia.eval.gate import tracker_gate_passes
  assert tracker_gate_passes();cores,cap=core_limit();assert cap==3
  replay_manifest=ROOT/'runs/datasets/replays_full_pool_v2/manifest.json';provenance=json.loads(replay_manifest.read_text())['encoder_versions']
  config={'target_positions':target,'teacher_ms':2000,'worlds':4,'parallel_games':cap,'performance_cores':cores,'native_threads_per_side':1,'sources':{s:digest(ROOT/s) for s in ['scripts/collect_expert_iteration.py','scripts/expert_teacher_worker.py','cynthia/engine/snow_state_v130.py','cynthia/engine/floor.py']},'feature_versions':provenance,'replay_manifest_sha256':digest(replay_manifest),'native_sha256':NATIVE_SHA,'code_version':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()}

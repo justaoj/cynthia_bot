@@ -64,7 +64,7 @@ def stop(process):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--games',type=int,default=400);p.add_argument('--port',type=int,default=8002);p.add_argument('--budget-ms',type=int,default=10);p.add_argument('--policy',choices=['supported'],default='supported');p.add_argument('--checkpoint');p.add_argument('--native-target');p.add_argument('--output',required=True);p.add_argument('--opponent-first-leads',action='store_true');p.add_argument('--opponent-search-ms',type=int);p.add_argument('--opponent-log-level',choices=['ERROR','INFO','DEBUG'],default='INFO');p.add_argument('--isolate-games',action='store_true');p.add_argument('--challenge-cooldown',type=float,default=2.0);p.add_argument('--max-seconds',type=int,default=7200);p.add_argument('--deadline-ms',type=int);p.add_argument('--worlds',type=int,default=1);p.add_argument('--adaptive',action='store_true');p.add_argument('--choice',choices=['argmax','weighted'],default='argmax');p.add_argument('--pair-offset',type=int,default=0);a=p.parse_args()
-    from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+    from cynthia.eval.gate import tracker_gate_passes
     if not tracker_gate_passes():raise RuntimeError('Corrected tracker gate required before any benchmark')
     if a.policy=='learned' and not a.checkpoint:p.error('Learned policy requires --checkpoint')
     checkpoint=(ROOT/a.checkpoint).resolve() if a.checkpoint else None
@@ -77,7 +77,7 @@ def main():
     instance_lock=(out/'run.lock').open('a')
     try:fcntl.flock(instance_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:raise SystemExit('Benchmark output already has a running job')
-    sources=['cynthia/eval/compute.py','scripts/benchmark_snow_child_v134.py','scripts/paired_server_hook_offset.cjs','scripts/register_offset_hook.cjs','cynthia/eval/statistics.py','scripts/paired_server_hook.cjs','scripts/initial_protocol.cjs','cynthia/client/snow_main_v134.py','cynthia/client/worker.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','cynthia/eval/ability_gate_v106.py','runs/tracker/ability_effects_gate_v106.json','cynthia/eval/snow_gate_v133.py','runs/tracker/snow_input_gate_v133.json','cynthia/eval/policies.py','cynthia/battle/tracker.py','cynthia/battle/actions.py','data/dex_gen9.json','data/tracker_feature_compatibility.json']
+    sources=['cynthia/eval/compute.py','scripts/benchmark_snow_child_v134.py','scripts/paired_server_hook_offset.cjs','scripts/register_offset_hook.cjs','cynthia/eval/statistics.py','scripts/paired_server_hook.cjs','scripts/initial_protocol.cjs','cynthia/client/snow_main_v134.py','cynthia/client/worker.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','runs/tracker/ability_effects_gate_v106.json','cynthia/eval/gate.py','runs/tracker/snow_input_gate_v133.json','cynthia/eval/policies.py','cynthia/battle/tracker.py','cynthia/battle/actions.py','data/dex_gen9.json','data/tracker_feature_compatibility.json']
     if a.policy in {'floor','mechanics','stratified','speed','bayes','contextbayes','choicebayes','expectedvalue','identity','supported'}:sources.extend(['cynthia/engine/floor.py','cynthia/engine/worlds.py','cynthia/engine/convert.py','cynthia/engine/time_manager.py','cynthia/beliefs/model.py','cynthia/beliefs/evidence.py','data/sets_gen9.json','data/dex_engine.json'])
     if checkpoint:
         sources.extend(['cynthia/learn/inference.py','cynthia/learn/model.py','cynthia/learn/model_v2.py','cynthia/learn/features.py','cynthia/learn/features_v2.py','cynthia/beliefs/model.py','cynthia/beliefs/evidence.py','data/dex_features_v2.json','data/sets_gen9.json',str(checkpoint)])
@@ -94,9 +94,9 @@ def main():
     if a.policy in {'identity','supported'}:sources.extend(['cynthia/engine/identity_history_v7.py','data/illusion_legal_moves_gen9.json','scripts/export_illusion_moves.cjs'])
     if a.policy=='supported':sources.extend(['cynthia/engine/damage_search_v28.py', 'cynthia/engine/conditional_damage_v20.py', 'cynthia/engine/damage_evidence_v10.py', 'cynthia/engine/damage_evidence_v11.py'])
     if a.policy=='supported':sources.extend(['cynthia/engine/live_pressure_v17.py','cynthia/engine/conditional_moves_v16.py','cynthia/engine/conditional_origins_v15.py','cynthia/engine/conditional_items_v14.py','cynthia/engine/tera_return_v11.py','cynthia/engine/bench_recovery_v9.py'])
-    sources.extend(['cynthia/engine/supported_damage_v60.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','cynthia/eval/ability_gate_v106.py','runs/tracker/ability_effects_gate_v106.json'])
-    sources.extend(['cynthia/battle/no_target_v45.py','cynthia/battle/borrowed_items_v32.py','cynthia/eval/snow_gate_v133.py','runs/tracker/snow_input_gate_v133.json'])
-    from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+    sources.extend(['cynthia/engine/supported_damage_v60.py','cynthia/engine/ability_effects_v108.py','cynthia/engine/snow_state_v130.py','runs/tracker/ability_effects_gate_v106.json'])
+    sources.extend(['cynthia/battle/no_target_v45.py','cynthia/battle/borrowed_items_v32.py','cynthia/eval/gate.py','runs/tracker/snow_input_gate_v133.json'])
+    from cynthia.eval.gate import tracker_gate_passes
     if not tracker_gate_passes():raise RuntimeError('Corrected tracker gate required before any benchmark')
     hashes={s:hashlib.sha256((ROOT/s).read_bytes()).hexdigest() for s in sources}
     settings={'pair_offset':a.pair_offset,'games':a.games,'format':'gen9randombattle','policy':a.policy,'checkpoint':str(checkpoint) if checkpoint else None,'native_target':a.native_target,'allocated_decision_budget_ms':a.budget_ms,'cpu_decision_workers_per_bot':1,

@@ -1,0 +1,31 @@
+# Test files run on GitHub Actions (.github/workflows/tests.yml).
+# They need only pip packages. The rest of tests/ also need a local Pokemon Showdown build
+# (vendor/) and generated data (data/sets_gen9.json, data/dex_*.json); see docs/setup.md.
+tests/test_actions.py
+tests/test_assistance_protocol.py
+tests/test_beliefs.py
+tests/test_client.py
+tests/test_colored_switch.py
+tests/test_expectimax.py
+tests/test_expert_iteration.py
+tests/test_external_compute.py
+tests/test_feature_compatibility.py
+tests/test_features.py
+tests/test_item_theft.py
+tests/test_ladder_client.py
+tests/test_model.py
+tests/test_native_assistance.py
+tests/test_set_evidence.py
+tests/test_statistics.py
+tests/test_tracker.py
+tests/test_training_resume.py
+tests/test_default_engine.py
+tests/test_search_recovery.py
+tests/test_ladder_supervisor.py
+tests/test_ladder_smoke_reporting.py
+tests/test_replay_capture.py
+tests/test_decision_trace.py
+tests/test_gate.py
+tests/test_value.py
+tests/test_matrix_rule.py
+tests/test_run_screen.py

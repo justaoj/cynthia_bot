@@ -1,0 +1,318 @@
+diff --git a/poke-engine-py/python/poke_engine/__init__.py b/poke-engine-py/python/poke_engine/__init__.py
+--- a/poke-engine-py/python/poke_engine/__init__.py
++++ b/poke-engine-py/python/poke_engine/__init__.py
+@@ -146,7 +146,11 @@
+ 
+ 
+ def monte_carlo_tree_search(
+-    state: State, duration_ms: int = 1000, iterations: int = 0, threads: int = 1
++    state: State,
++    duration_ms: int = 1000,
++    iterations: int = 0,
++    threads: int = 1,
++    seed: int | None = None,
+ ) -> MctsResult:
+     """
+     Perform monte-carlo-tree-search on the given state and for the given duration
+@@ -159,10 +163,13 @@
+     :type iterations: int
+     :param threads: number of threads to use for the search
+     :type threads: int
++    :param seed: optional RNG seed; with threads=1 and iterations > 0 the result is
++        deterministic. None (default) uses an OS-seeded RNG.
++    :type seed: int | None
+     :return: the result of the search
+     :rtype: MctsResult
+     """
+-    return MctsResult._from_rust(mcts(state, duration_ms, iterations, threads))
++    return MctsResult._from_rust(mcts(state, duration_ms, iterations, threads, seed=seed))
+ 
+ 
+ def iterative_deepening_expectiminimax(
+diff --git a/poke-engine-py/python/poke_engine/poke_engine.pyi b/poke-engine-py/python/poke_engine/poke_engine.pyi
+--- a/poke-engine-py/python/poke_engine/poke_engine.pyi
++++ b/poke-engine-py/python/poke_engine/poke_engine.pyi
+@@ -434,7 +434,11 @@
+     iteration_count: int
+ 
+ def mcts(
+-    py_state: State, duration_ms: int, iterations: int, threads: int
++    py_state: State,
++    duration_ms: int,
++    iterations: int,
++    threads: int,
++    seed: Optional[int] = None,
+ ) -> MctsResult:
+     """
+     Perform Monte Carlo Tree Search on the given state.
+@@ -443,6 +447,8 @@
+     :param duration_ms: Duration in milliseconds to run MCTS. ignored if iterations > 0.
+     :param iterations: Exact number of monte-carlo iterations to run
+     :param threads: Number of threads to use for MCTS
++    :param seed: Optional RNG seed (default None = OS-seeded). With threads == 1 and
++        iterations > 0 the search is deterministic. The GIL is released during the search.
+     :return: MCTS results for both sides
+     """
+     ...
+diff --git a/poke-engine-py/src/lib.rs b/poke-engine-py/src/lib.rs
+--- a/poke-engine-py/src/lib.rs
++++ b/poke-engine-py/src/lib.rs
+@@ -11,8 +11,8 @@
+ use poke_engine::engine::items::Items;
+ use poke_engine::engine::state::{MoveChoice, PokemonVolatileStatus, Terrain, Weather};
+ use poke_engine::instruction::{Instruction, StateInstructions};
+-use poke_engine::mcts::{perform_mcts, MctsResult, MctsSideResult};
+-use poke_engine::mcts_threaded::perform_mcts_shared_tree;
++use poke_engine::mcts::{perform_mcts_seeded, MctsResult, MctsSideResult};
++use poke_engine::mcts_threaded::perform_mcts_shared_tree_seeded;
+ use poke_engine::net;
+ use poke_engine::params;
+ use std::collections::HashMap;
+@@ -929,12 +929,18 @@
+     }
+ }
+ 
++/// MCTS search. `seed` (optional, default None = OS-seeded RNG as before) makes a
++/// single-threaded search with an iteration limit deterministic. The GIL is released
++/// while the Rust search runs, so several Python threads can search at once.
+ #[pyfunction]
++#[pyo3(signature = (py_state, duration_ms, iterations, threads, seed=None))]
+ fn mcts(
++    py: Python<'_>,
+     py_state: PyState,
+     duration_ms: u64,
+     mut iterations: u32,
+     threads: usize,
++    seed: Option<u64>,
+ ) -> PyResult<PyMctsResult> {
+     let mut state: State = py_state.into();
+     let duration = Duration::from_millis(duration_ms);
+@@ -942,24 +948,30 @@
+     if s1_options.len() <= 1 {
+         iterations = 100; // if there's only one option, force a quick exit
+     }
+-    let mcts_result = if threads > 1 {
+-        perform_mcts_shared_tree(
+-            &mut state, s1_options, s2_options, duration, iterations, threads,
+-        )
+-    } else {
+-        perform_mcts(&mut state, s1_options, s2_options, duration, iterations)
+-    };
++    let (mcts_result, state) = py.detach(move || {
++        let result = if threads > 1 {
++            perform_mcts_shared_tree_seeded(
++                &mut state, s1_options, s2_options, duration, iterations, threads, seed,
++            )
++        } else {
++            perform_mcts_seeded(&mut state, s1_options, s2_options, duration, iterations, seed)
++        };
++        (result, state)
++    });
+ 
+     let py_mcts_result = PyMctsResult::from_mcts_result(mcts_result, &state);
+     Ok(py_mcts_result)
+ }
+ 
+ #[pyfunction]
+-fn id(py_state: PyState, duration_ms: u64) -> PyResult<PyIterativeDeepeningResult> {
++fn id(py: Python<'_>, py_state: PyState, duration_ms: u64) -> PyResult<PyIterativeDeepeningResult> {
+     let mut state: State = py_state.into();
+     let duration = Duration::from_millis(duration_ms);
+     let (s1_options, s2_options) = state.root_get_all_options();
+-    let id_result = iterative_deepen_expectiminimax(&mut state, s1_options, s2_options, duration);
++    let (id_result, state) = py.detach(move || {
++        let r = iterative_deepen_expectiminimax(&mut state, s1_options, s2_options, duration);
++        (r, state)
++    });
+ 
+     let py_id_result =
+         PyIterativeDeepeningResult::from_iterative_deepening_result(id_result, &state);
+diff --git a/src/mcts.rs b/src/mcts.rs
+--- a/src/mcts.rs
++++ b/src/mcts.rs
+@@ -6,6 +6,7 @@
+ use crate::net::{self, Net, RootCache};
+ use crate::state::State;
+ use rand::prelude::*;
++use rand::rngs::SmallRng;
+ use rand::rng;
+ use std::collections::HashMap;
+ use std::time::Duration;
+@@ -324,12 +325,12 @@
+     leaf_eval: &LeafEval,
+     children: &mut HashMap<(usize, usize, usize), Box<[Node]>>,
+     limit: SearchLimit,
++    rng: &mut impl Rng,
+ ) {
+-    let mut rng = rng();
+     let start_time = std::time::Instant::now();
+     loop {
+         for _ in 0..1000 {
+-            mcts_iteration(root_node, state, leaf_eval, children, &mut rng);
++            mcts_iteration(root_node, state, leaf_eval, children, rng);
+         }
+         if root_node.times_visited >= 10_000_000 {
+             break;
+@@ -356,6 +357,29 @@
+     max_time: Duration,
+     max_iterations: u32,
+ ) -> MctsResult {
++    perform_mcts_seeded(
++        state,
++        side_one_options,
++        side_two_options,
++        max_time,
++        max_iterations,
++        None,
++    )
++}
++
++/// `perform_mcts` with an optional RNG seed. `seed: None` uses the thread-local,
++/// OS-seeded RNG exactly as before. `Some(seed)` uses a `SmallRng` seeded from it, so
++/// with an iteration limit (`max_iterations > 0`) the search is bit-for-bit
++/// deterministic (given the same state, parameters and loaded model). With a time limit
++/// the number of iterations, and so the result, still depends on timing.
++pub fn perform_mcts_seeded(
++    state: &mut State,
++    side_one_options: Vec<MoveChoice>,
++    side_two_options: Vec<MoveChoice>,
++    max_time: Duration,
++    max_iterations: u32,
++    seed: Option<u64>,
++) -> MctsResult {
+     let mut root_node = Node::new();
+     unsafe {
+         root_node.populate(side_one_options, side_two_options);
+@@ -369,13 +393,24 @@
+     } else {
+         SearchLimit::Time(max_time)
+     };
+-    run_mcts_loop(
+-        &mut root_node,
+-        state,
+-        &leaf_eval,
+-        &mut children,
+-        search_limit,
+-    );
++    match seed {
++        Some(seed) => run_mcts_loop(
++            &mut root_node,
++            state,
++            &leaf_eval,
++            &mut children,
++            search_limit,
++            &mut SmallRng::seed_from_u64(seed),
++        ),
++        None => run_mcts_loop(
++            &mut root_node,
++            state,
++            &leaf_eval,
++            &mut children,
++            search_limit,
++            &mut rng(),
++        ),
++    }
+ 
+     let result = MctsResult {
+         s1: root_node
+diff --git a/src/mcts_threaded.rs b/src/mcts_threaded.rs
+--- a/src/mcts_threaded.rs
++++ b/src/mcts_threaded.rs
+@@ -7,6 +7,7 @@
+ use dashmap::DashMap;
+ use rand::prelude::*;
+ use rand::rng;
++use rand::rngs::SmallRng;
+ use std::sync::atomic::{AtomicI8, AtomicU32, Ordering};
+ use std::sync::{Arc, OnceLock};
+ use std::thread;
+@@ -373,8 +374,8 @@
+     started_iterations: Arc<AtomicU32>,
+     deadline: Instant,
+     search_limit: SearchLimit,
++    rng: &mut impl Rng,
+ ) {
+-    let mut rng = rng();
+     let mut path = Vec::with_capacity(16);
+     let mut current_iterations = started_iterations.load(Ordering::Acquire);
+     loop {
+@@ -383,7 +384,7 @@
+                 &root,
+                 worker_state,
+                 leaf_eval,
+-                &mut rng,
++                rng,
+                 &children,
+                 &mut path,
+             );
+@@ -415,6 +416,30 @@
+     max_iterations: u32,
+     worker_count: usize,
+ ) -> MctsResult {
++    perform_mcts_shared_tree_seeded(
++        state,
++        side_one_options,
++        side_two_options,
++        max_time,
++        max_iterations,
++        worker_count,
++        None,
++    )
++}
++
++/// Worker `i` gets `SmallRng::seed_from_u64(seed + i)` when a seed is given (thread-local
++/// OS-seeded RNG otherwise, as before). Each worker's random stream is then reproducible,
++/// but the workers share one tree and interleave nondeterministically, so the multi-threaded
++/// result is NOT deterministic even with a seed and an iteration limit.
++pub fn perform_mcts_shared_tree_seeded(
++    state: &mut State,
++    side_one_options: Vec<MoveChoice>,
++    side_two_options: Vec<MoveChoice>,
++    max_time: Duration,
++    max_iterations: u32,
++    worker_count: usize,
++    seed: Option<u64>,
++) -> MctsResult {
+     let leaf_eval = LeafEval::new(state);
+     let leaf_eval = &leaf_eval;
+     let deadline = Instant::now() + max_time;
+@@ -425,7 +450,7 @@
+     let children: Arc<ChildMap> = Arc::new(DashMap::with_capacity(1 << 16));
+ 
+     thread::scope(|scope| {
+-        for _ in 0..worker_count {
++        for worker_index in 0..worker_count {
+             let root = root.clone();
+             let started_iterations = started_iterations.clone();
+             let children = children.clone();
+@@ -435,8 +460,18 @@
+             } else {
+                 SearchLimit::Time
+             };
+-            scope.spawn(move || {
+-                run_mcts_loop(
++            scope.spawn(move || match seed {
++                Some(seed) => run_mcts_loop(
++                    &root,
++                    leaf_eval,
++                    children,
++                    &mut worker_state,
++                    started_iterations,
++                    deadline,
++                    search_limit,
++                    &mut SmallRng::seed_from_u64(seed.wrapping_add(worker_index as u64)),
++                ),
++                None => run_mcts_loop(
+                     &root,
+                     leaf_eval,
+                     children,
+@@ -444,7 +479,8 @@
+                     started_iterations,
+                     deadline,
+                     search_limit,
+-                );
++                    &mut rng(),
++                ),
+             });
+         }
+     });

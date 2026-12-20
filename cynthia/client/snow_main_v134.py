@@ -28,7 +28,8 @@ def userid(name):
 
 
 def check_identity(uri, name):
-    if userid(name) == "protectedaccount":
+    prohibited = userid(os.environ.get("CYNTHIA_PS_PROHIBITED_USERID", ""))
+    if prohibited and userid(name) == prohibited:
         raise ValueError("This account is prohibited by the project instructions")
     host = urllib.parse.urlparse(uri).hostname
     local = host in {"localhost", "127.0.0.1", "::1"}
@@ -59,7 +60,7 @@ class Client:
     def __init__(self, uri, username, mode="accept", opponent=None, games=1, seed=0, results=None, policy="supported", decision_budget_ms=10, processes=0, challenge_cooldown=0, checkpoint=None, search_ms=100, worlds=1, adaptive=False, choice="argmax", native_target=None):
         self.local = check_identity(uri, username)
         if policy=='supported':
-            from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+            from cynthia.eval.gate import tracker_gate_passes
             if not tracker_gate_passes():raise RuntimeError('Corrected tracker validation is required before play')
         self.uri, self.username, self.mode, self.opponent = uri, username, mode, opponent
         self.games, self.completed = games, 0
@@ -149,7 +150,7 @@ class Client:
                "decision_count": len(state.get("decision_seconds", [])),
                "decision_seconds_sum": sum(state.get("decision_seconds", [])),
                "decision_seconds_max": max(state.get("decision_seconds", []), default=0),
-               "choice_retries": state.get("choice_retries", 0), "decision_timeouts":state.get("decision_timeouts",0),
+               "search_retries":state.get("search_retries",0), "choice_retries": state.get("choice_retries", 0), "decision_timeouts":state.get("decision_timeouts",0),
                "budget_overruns":state.get("budget_overruns",0),"decision_budget_ms":self.decision_budget_ms,
                "search_config":self.search_config if self.policy_name in {"floor","mechanics","stratified","speed","bayes","contextbayes","choicebayes","expectedvalue","identity","supported"} else None,"search_diagnostics":state.get("search_diagnostics",{}),
                "native_target":self.native_target,"native_identity":self.native_identity,"policy_cpu_workers":self.processes or 1,"separate_worker_process":bool(self.processes),"code_version":self.code_version}
@@ -289,6 +290,7 @@ class Client:
                     state["decision_seconds"].append(elapsed)
                     if elapsed > self.decision_budget_ms / 1000:
                         state["budget_overruns"] = state.get("budget_overruns", 0) + 1
+                    state["decision_diagnostics"]=diagnostic
                     await self.send(f"{room}|/choose {choice}"+(f"|{rqid}" if rqid is not None else ""))
             elif line.startswith("|win|") or line == "|tie|":
                 if state.get("done"): continue

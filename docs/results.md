@@ -28,6 +28,12 @@ These are unpaired games against a changing pool of human players and bots, so t
 strength, not a controlled comparison. The client restarted five times during the run because it
 exits on an unexpected server popup between games; no game was lost to this.
 
+A later 20-game infrastructure smoke batch went **9–11** (45%, Wilson 95% CI 25.82–65.79%).
+All 20 games saved their replays and requests, with no decision timeouts, budget overruns or
+choice retries. One post-game popup exited the client, so the **smoke requirement failed** despite
+the games being finished. Its saved results and compute allocation were independently verified;
+they remain a failed infrastructure cohort. The tested recovery fix does not change playing strength.
+
 ## Paired benchmark results
 
 The tables below come from local paired games (same teams and random seed, played twice with sides

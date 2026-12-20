@@ -60,8 +60,10 @@ class FloorPolicy:
                 if isinstance(error,(KeyboardInterrupt,SystemExit)):raise
                 diagnostic['world_errors'].append(type(error).__name__+': '+str(error))
         shares=collections.Counter();rounds=0
+        totals=collections.defaultdict(lambda:{'visits':0,'total_score':0.});opponent=collections.Counter();opponent_rounds=0
+        diagnostic['sampled_worlds']=[{'seed':world.seed,'opponent_team':[{'id':m['id'],'item':m.get('item'),'ability':m.get('ability'),'moves':[x['id'] for x in m.get('moves',[])]} for m in world.frame['sides'][1]['pokemon'] if m['id']!='none']} for world,state in worlds]
         def search_round(allowance):
-            nonlocal rounds
+            nonlocal rounds,opponent_rounds
             completed=0
             for world,state in worlds:
                 remaining=budget-(time.perf_counter()-start)*1000
@@ -70,7 +72,15 @@ class FloorPolicy:
                 try:
                     diagnostic['native_ms_requested']+=duration
                     result=monte_carlo_tree_search(state,duration_ms=duration,threads=1)
-                    mapped=[(project_option(x.move_choice,world,actions),x.visits) for x in result.side_one]
+                    mapped=[]
+                    for x in result.side_one:
+                        action=project_option(x.move_choice,world,actions);mapped.append((action,x.visits))
+                        if action is not None:
+                            totals[action.command]['visits']+=x.visits;totals[action.command]['total_score']+=x.total_score
+                    opponent_total=sum(x.visits for x in result.side_two)
+                    if opponent_total:
+                        opponent_rounds+=1
+                        for x in result.side_two:opponent[x.move_choice]+=x.visits/opponent_total
                     total=sum(visits for action,visits in mapped if action is not None)
                     if total:
                         for action,visits in mapped:
@@ -87,6 +97,7 @@ class FloorPolicy:
             allocation=max(1,int(available/(len(worlds)*(2 if self.time.adaptive else 1))))
             search_round(allocation)
             if self.time.adaptive and self.time.extend({k:v/max(1,rounds) for k,v in shares.items()}):search_round(allocation)
+        diagnostic.update(root_action_totals=dict(totals),opponent_root_distribution={key:value/max(1,opponent_rounds) for key,value in opponent.items()})
         diagnostic.update(wall_seconds=time.perf_counter()-start,shares={key:value/max(1,rounds) for key,value in shares.items()})
         if not shares:diagnostic['fallback_reason']='no native legal visit shares';return self.fallback.choose(tracker,request)
         best=max(shares,key=shares.get)

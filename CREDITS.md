@@ -42,3 +42,5 @@ Additional isolated native-source candidates (not active): unchanged MIT Lompta/
 - Unpromoted candidate build: https://github.com/FelixAllistar/poke-engine.git at 90f4d1a3e3d062a1e4d47697fb0840a45d75838a (MIT; isolated runs/engine/versions/native_felix_gen9_v90; no Rust authored, edited or merged).
 
 - Unpromoted candidate build: https://github.com/Hugh-ONeill/poke-engine.git at c67b6de65a75da8bb26b212bb0763a3f32c6728b (MIT; isolated runs/engine/versions/native_hugh_silent_v90; no Rust authored, edited or merged).
+
+- Optional engine patches (December 2026): `engine/patches/` holds four patch files that modify the MIT-licensed poke-engine (`owlsowo/poke-engine` commit a3441bc, itself derived from https://github.com/pmariglia/poke-engine). They are derivative works of poke-engine and stay under its MIT license; the original copyright notice applies. This replaces the earlier statement that no Rust is authored: the patches contain Rust changes, but they are not used by the live bot. See `engine/README.md`.
