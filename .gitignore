@@ -14,3 +14,4 @@ data/dex_features_v2.json
 data/dex_engine.json
 
 _to_delete/
+.DS_Store
