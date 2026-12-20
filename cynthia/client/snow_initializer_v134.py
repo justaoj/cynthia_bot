@@ -38,7 +38,7 @@ def initialize(kind,seed,checkpoint,config,native_target=None):
         if 'poke_engine' in sys.modules and Path(sys.modules['poke_engine'].__file__).resolve().parent!=target/'poke_engine':raise RuntimeError('A different native engine was already imported in the worker')
         sys.path.insert(0,str(target))
     if kind=='supported':
-        from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+        from cynthia.eval.gate import tracker_gate_passes
         if not tracker_gate_passes():raise RuntimeError('Corrected tracker gate must pass before native search')
     import poke_engine
     from cynthia.client import worker

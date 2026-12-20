@@ -98,7 +98,7 @@ games, can be stopped and restarted, and continues from where it stopped as long
 `cynthia/` has not changed. Results go to `runs/ladder/my_run/report.json`.
 
 Ladder timing only switches on after a local 50-game check against the real Showdown timer passes
-with zero timer losses, timeouts and budget overruns (`cynthia/client/ladder_gate.py`).
+with zero timer losses, timeouts and budget overruns (`cynthia/eval/gate.py`).
 
 ## 4. Training data (optional)
 

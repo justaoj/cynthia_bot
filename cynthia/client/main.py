@@ -10,7 +10,7 @@ class Client(CorrectedClient):
   bound=inspect.signature(cls.__init__).bind(None,*args,**kwargs);bound.apply_defaults();values=dict(bound.arguments);values.pop('self')
   control=values.pop('time_control')
   if values['mode']=='ladder' and values['policy'] in {'floor','supported'} and control in {'auto','ladder'}:
-   from .ladder_gate import approved
+   from cynthia.eval.gate import approved
    if not approved():raise RuntimeError('Ladder time manager is awaiting its real50-game timer gate')
    from .ladder_main import Client as LadderClient
    return LadderClient(**values)

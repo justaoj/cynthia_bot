@@ -27,7 +27,7 @@ def test_client_import_does_not_preload_an_unselected_native_package():
 
 def test_canonical_ladder_routes_only_after_timer_approval(monkeypatch):
  import cynthia.client.main as m
- import cynthia.client.ladder_gate as gate
+ import cynthia.eval.gate as gate
  import cynthia.client.ladder_main as ladder
  monkeypatch.setattr(gate,'approved',lambda:False)
  import pytest
@@ -42,12 +42,15 @@ def test_canonical_ladder_routes_only_after_timer_approval(monkeypatch):
 def test_public_rating_is_numeric_own_account_only_and_deferred_leave_is_released(monkeypatch):
  import asyncio
  from cynthia.engine.ladder_clock import TimerBank
- obj=object.__new__(Client);obj.local=False;obj.username='your_bot_account';obj.rooms={'battle-x':{'decision_seconds':[]}};obj.banks={};obj.pending_ratings={'battle-x':0};obj.deferred_leaves={'battle-x'};obj.ratings_seen=set();events=[];sent=[]
+ obj=object.__new__(Client);obj.mode='ladder';obj.local=False;obj.username='bot_account';obj.rooms={'battle-x':{'decision_seconds':[]}};obj.banks={};obj.pending_ratings={'battle-x':0};obj.deferred_leaves={'battle-x'};obj.ratings_seen=set();events=[];sent=[]
+ from cynthia.client.replay_log import ReplayLogs
+ import tempfile
+ replay_dir=tempfile.TemporaryDirectory();obj.replay_logs=ReplayLogs(replay_dir.name)
  obj.rating_event=events.append
  async def handle(self,payload):pass
  async def send(self,text):sent.append(text)
  monkeypatch.setattr(Parent,'handle',handle);monkeypatch.setattr(Parent,'send',send)
- asyncio.run(obj.handle(">battle-x\n|raw|other's rating: 1100 &rarr; <strong>1110</strong>\n|raw|your_bot_account&#x27;s rating: 1200 &rarr; <strong>1220</strong><br />(+20 for winning)"))
+ asyncio.run(obj.handle(">battle-x\n|raw|other's rating: 1100 &rarr; <strong>1110</strong>\n|raw|bot_account&#x27;s rating: 1200 &rarr; <strong>1220</strong><br />(+20 for winning)"))
  assert obj.rooms['battle-x']['rating_after']==1220 and len(events)==1 and events[0]['rating_before']==1200
  assert not obj.pending_ratings and sent==['battle-x|/leave']
 

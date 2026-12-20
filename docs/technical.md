@@ -177,7 +177,12 @@ $$\text{HP} = \left\lfloor \frac{(2B + I + \lfloor E/4 \rfloor) L}{100} \right\r
 
 ## 6. Search
 
-### 6.1 Native MCTS per world
+### 6.1 Native MCTS per world (poke-engine's search)
+
+The tree search below is poke-engine's, not code in this repository. This project chooses what to
+search (the sampled worlds), how long, and how to combine the results; the formulas in this
+subsection describe how the library searches.
+
 
 Each world is searched with `poke_engine.monte_carlo_tree_search` (MIT, Rust; the default uses an
 unmodified build of upstream pull request #29, which adds Struggle when all PP is exhausted). Simultaneous
@@ -348,22 +353,27 @@ The pair, not the game, is the independent unit.
   resamples, 2.5th–97.5th percentile of the mean.
 - **Wilson interval** for unpaired proportions.
 
-### 9.3 Sequential test (`eval/assistance_protocol.py`)
+### 9.3 Sequential tests
 
-SPRT on paired scores $x_k \in [0, 1]$ with $H_0: p = 0.50$, $H_1: p = 0.55$, $\alpha = \beta = 0.05$,
+The historical root-blending experiments used SPRT on paired scores $x_k \in [0, 1]$ with $H_0: p = 0.50$, $H_1: p = 0.55$, $\alpha = \beta = 0.05$,
 maximum 800 games:
 
 $$\Lambda_n = \sum_{k=1}^{n} \Big[ x_k \log\frac{p_1}{p_0} + (1 - x_k)\log\frac{1-p_1}{1-p_0} \Big]$$
 
 Stop for $H_1$ when $\Lambda_n \ge \log(1/\alpha)$ and for $H_0$ when $\Lambda_n \le \log\beta$.
-These Ville-type bounds keep the error rates valid under continuous monitoring with fractional
-(tied or correlated) pair scores. Clear winners and losers stop early.
+These bounds describe the historical fractional-score test. New promotion experiments use the
+five possible paired-game outcomes with a pentanomial SPRT, Wald bounds $\pm\log(19)$, and a
+measured-distribution false-accept calibration before use. The hypotheses and 800-game maximum
+remain the same; historical runs keep their original test labels.
 
 ### 9.4 Position test (`eval/position_corpus.py`)
 
 2,000 fixed positions (1,000 self-play, 1,000 held-out replays), each labelled with the default
 engine's choice after a 10-second search. Candidates are scored by agreement at the normal budget
-(Wilson CI). A candidate must agree more often than the default before any game is played.
+(Wilson CI). This admission screen applies to changes to inputs, mechanics, beliefs or time use
+that retain the most-searched-move decision rule (rule A). Changes to the decision rule itself
+(rule B: value choice, equilibrium or mixed choices, sampling, loop penalties) skip this screen: their
+agreement with the old rule is informational. Both classes still require game and operational gates.
 
 ### 9.5 Equal compute against Foul Play
 
@@ -375,8 +385,13 @@ Foul Play checkout with its own virtual environment at `~/Desktop/foul-play-brid
 
 ### 9.6 Promotion rule
 
-A change becomes the default only with paired seeds, swapped sides, equal compute, zero crashes
-of its own, and either an SPRT pass or ≥400 games with paired CI lower bound > 50%.
+Play-changing candidates first pass regression checks and their applicable rule-A or rule-B screen,
+then pentanomial SPRT against the current default at 100 ms and 500 ms. Qualifying candidates get
+a fixed 400-game paired confirmation against Foul Play at 500 ms, one worker/thread per side and
+equal compute. The strength target is at least 55% with paired 95% CI lower bound above 50%.
+Zero own crashes, illegal choices, timeouts or budget overruns, tracker parity and compute integrity
+remain required. Opponent-program failures do not count as cynthia failures. The already accepted
+parity floor is distinct from this stronger promotion target.
 
 
 ## 10. Data pipeline and datasets

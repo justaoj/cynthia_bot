@@ -1,0 +1,622 @@
+diff --git a/poke-engine-py/python/poke_engine/poke_engine.pyi b/poke-engine-py/python/poke_engine/poke_engine.pyi
+--- a/poke-engine-py/python/poke_engine/poke_engine.pyi
++++ b/poke-engine-py/python/poke_engine/poke_engine.pyi
+@@ -478,3 +478,13 @@
+     :return: List of damage values
+     """
+     ...
++
++def set_params(values: dict[str, float]) -> None:
++    """Set run-time evaluation/search parameters (partial dict ok; unknown key -> KeyError, nothing changed)."""
++    ...
++
++def get_params() -> dict[str, float]: ...
++def reset_params() -> None: ...
++def evaluate(state: State) -> float:
++    """The engine's static evaluation of ``state`` from side one's perspective."""
++    ...
+diff --git a/poke-engine-py/src/lib.rs b/poke-engine-py/src/lib.rs
+--- a/poke-engine-py/src/lib.rs
++++ b/poke-engine-py/src/lib.rs
+@@ -13,6 +13,8 @@
+ use poke_engine::instruction::{Instruction, StateInstructions};
+ use poke_engine::mcts::{perform_mcts, MctsResult, MctsSideResult};
+ use poke_engine::mcts_threaded::perform_mcts_shared_tree;
++use poke_engine::params;
++use std::collections::HashMap;
+ use poke_engine::pokemon::PokemonName;
+ use poke_engine::search::iterative_deepen_expectiminimax;
+ use poke_engine::state::{
+@@ -1123,6 +1125,34 @@
+     Ok((s1_py_rolls, s2_py_rolls))
+ }
+ 
++/// Set run-time evaluation/search parameters. Partial dicts are allowed;
++/// an unknown key raises KeyError and leaves every parameter unchanged.
++#[pyfunction]
++fn set_params(values: HashMap<String, f64>) -> PyResult<()> {
++    let values: Vec<(String, f64)> = values.into_iter().collect();
++    params::set_params(&values).map_err(PyErr::new::<pyo3::exceptions::PyKeyError, _>)
++}
++
++#[pyfunction]
++fn get_params() -> HashMap<String, f64> {
++    params::get_params()
++        .into_iter()
++        .map(|(k, v)| (k.to_string(), v))
++        .collect()
++}
++
++#[pyfunction]
++fn reset_params() {
++    params::reset_params()
++}
++
++/// The engine's static evaluation of a state (side one's perspective).
++#[pyfunction]
++fn evaluate(py_state: PyState) -> f32 {
++    let state: State = py_state.into();
++    poke_engine::engine::evaluate::evaluate(&state)
++}
++
+ #[pymodule]
+ #[pyo3(name = "poke_engine")]
+ fn py_poke_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+@@ -1130,6 +1160,10 @@
+     m.add_function(wrap_pyfunction!(generate_instructions, m)?)?;
+     m.add_function(wrap_pyfunction!(id, m)?)?;
+     m.add_function(wrap_pyfunction!(mcts, m)?)?;
++    m.add_function(wrap_pyfunction!(set_params, m)?)?;
++    m.add_function(wrap_pyfunction!(get_params, m)?)?;
++    m.add_function(wrap_pyfunction!(reset_params, m)?)?;
++    m.add_function(wrap_pyfunction!(evaluate, m)?)?;
+     m.add_class::<PyState>()?;
+     m.add_class::<PySide>()?;
+     m.add_class::<PySideConditions>()?;
+diff --git a/src/genx/evaluate.rs b/src/genx/evaluate.rs
+--- a/src/genx/evaluate.rs
++++ b/src/genx/evaluate.rs
+@@ -2,63 +2,18 @@
+ use super::items::Items;
+ use super::state::PokemonVolatileStatus;
+ use crate::choices::MoveCategory;
++// All former compile-time constants now live in crate::params (defaults unchanged).
++use crate::params::{p, P};
+ use crate::state::{Pokemon, PokemonStatus, Side, State};
+ 
+-const POKEMON_ALIVE: f32 = 30.0;
+-const POKEMON_HP: f32 = 100.0;
+-const USED_TERA: f32 = -75.0;
+-
+-const POKEMON_ATTACK_BOOST: f32 = 30.0;
+-const POKEMON_DEFENSE_BOOST: f32 = 15.0;
+-const POKEMON_SPECIAL_ATTACK_BOOST: f32 = 30.0;
+-const POKEMON_SPECIAL_DEFENSE_BOOST: f32 = 15.0;
+-const POKEMON_SPEED_BOOST: f32 = 30.0;
+-
+-const POKEMON_BOOST_MULTIPLIER_6: f32 = 3.3;
+-const POKEMON_BOOST_MULTIPLIER_5: f32 = 3.15;
+-const POKEMON_BOOST_MULTIPLIER_4: f32 = 3.0;
+-const POKEMON_BOOST_MULTIPLIER_3: f32 = 2.5;
+-const POKEMON_BOOST_MULTIPLIER_2: f32 = 2.0;
+-const POKEMON_BOOST_MULTIPLIER_1: f32 = 1.0;
+-const POKEMON_BOOST_MULTIPLIER_0: f32 = 0.0;
+-const POKEMON_BOOST_MULTIPLIER_NEG_1: f32 = -1.0;
+-const POKEMON_BOOST_MULTIPLIER_NEG_2: f32 = -2.0;
+-const POKEMON_BOOST_MULTIPLIER_NEG_3: f32 = -2.5;
+-const POKEMON_BOOST_MULTIPLIER_NEG_4: f32 = -3.0;
+-const POKEMON_BOOST_MULTIPLIER_NEG_5: f32 = -3.15;
+-const POKEMON_BOOST_MULTIPLIER_NEG_6: f32 = -3.3;
+-
+-const POKEMON_FROZEN: f32 = -40.0;
+-const POKEMON_ASLEEP: f32 = -25.0;
+-const POKEMON_PARALYZED: f32 = -25.0;
+-const POKEMON_TOXIC: f32 = -30.0;
+-const POKEMON_POISONED: f32 = -10.0;
+-const POKEMON_BURNED: f32 = -25.0;
+-
+-const LEECH_SEED: f32 = -30.0;
+-const SUBSTITUTE: f32 = 75.0;
+-const CONFUSION: f32 = -20.0;
+-
+-const REFLECT: f32 = 20.0;
+-const LIGHT_SCREEN: f32 = 20.0;
+-const AURORA_VEIL: f32 = 40.0;
+-const SAFE_GUARD: f32 = 5.0;
+-const TAILWIND: f32 = 7.0;
+-const HEALING_WISH: f32 = 30.0;
+-
+-const STEALTH_ROCK: f32 = -10.0;
+-const SPIKES: f32 = -7.0;
+-const TOXIC_SPIKES: f32 = -7.0;
+-const STICKY_WEB: f32 = -25.0;
+-
+ fn evaluate_poison(pokemon: &Pokemon, base_score: f32) -> f32 {
+     match pokemon.ability {
+-        Abilities::POISONHEAL => 15.0,
++        Abilities::POISONHEAL => p(P::POISON_HEAL),
+         Abilities::GUTS
+         | Abilities::MARVELSCALE
+         | Abilities::QUICKFEET
+         | Abilities::TOXICBOOST
+-        | Abilities::MAGICGUARD => 10.0,
++        | Abilities::MAGICGUARD => p(P::POISON_ABILITY),
+         _ => base_score,
+     }
+ }
+@@ -69,7 +24,7 @@
+     // guts, marvel scale, quick feet will result in a positive evaluation
+     match pokemon.ability {
+         Abilities::GUTS | Abilities::MARVELSCALE | Abilities::QUICKFEET => {
+-            return -2.0 * POKEMON_BURNED
++            return p(P::BURN_ABILITY_MULT) * p(P::BURNED)
+         }
+         _ => {}
+     }
+@@ -77,33 +32,33 @@
+     let mut multiplier = 0.0;
+     for mv in pokemon.moves.into_iter() {
+         if mv.choice.category == MoveCategory::Physical {
+-            multiplier += 1.0;
++            multiplier += p(P::BURN_PER_PHYSICAL_MOVE);
+         }
+     }
+ 
+     // don't make burn as punishing for special attackers
+     if pokemon.special_attack > pokemon.attack {
+-        multiplier /= 2.0;
++        multiplier /= p(P::BURN_SPECIAL_DIVISOR);
+     }
+ 
+-    multiplier * POKEMON_BURNED
++    multiplier * p(P::BURNED)
+ }
+ 
+ fn get_boost_multiplier(boost: i8) -> f32 {
+     match boost {
+-        6 => POKEMON_BOOST_MULTIPLIER_6,
+-        5 => POKEMON_BOOST_MULTIPLIER_5,
+-        4 => POKEMON_BOOST_MULTIPLIER_4,
+-        3 => POKEMON_BOOST_MULTIPLIER_3,
+-        2 => POKEMON_BOOST_MULTIPLIER_2,
+-        1 => POKEMON_BOOST_MULTIPLIER_1,
+-        0 => POKEMON_BOOST_MULTIPLIER_0,
+-        -1 => POKEMON_BOOST_MULTIPLIER_NEG_1,
+-        -2 => POKEMON_BOOST_MULTIPLIER_NEG_2,
+-        -3 => POKEMON_BOOST_MULTIPLIER_NEG_3,
+-        -4 => POKEMON_BOOST_MULTIPLIER_NEG_4,
+-        -5 => POKEMON_BOOST_MULTIPLIER_NEG_5,
+-        -6 => POKEMON_BOOST_MULTIPLIER_NEG_6,
++        6 => p(P::BOOST_MULT_6),
++        5 => p(P::BOOST_MULT_5),
++        4 => p(P::BOOST_MULT_4),
++        3 => p(P::BOOST_MULT_3),
++        2 => p(P::BOOST_MULT_2),
++        1 => p(P::BOOST_MULT_1),
++        0 => p(P::BOOST_MULT_0),
++        -1 => p(P::BOOST_MULT_NEG_1),
++        -2 => p(P::BOOST_MULT_NEG_2),
++        -3 => p(P::BOOST_MULT_NEG_3),
++        -4 => p(P::BOOST_MULT_NEG_4),
++        -5 => p(P::BOOST_MULT_NEG_5),
++        -6 => p(P::BOOST_MULT_NEG_6),
+         _ => panic!("Invalid boost value: {}", boost),
+     }
+ }
+@@ -113,14 +68,14 @@
+     let pkmn_is_grounded = pokemon.is_grounded();
+     if pokemon.item != Items::HEAVYDUTYBOOTS {
+         if pokemon.ability != Abilities::MAGICGUARD {
+-            score += side.side_conditions.stealth_rock as f32 * STEALTH_ROCK;
++            score += side.side_conditions.stealth_rock as f32 * p(P::STEALTH_ROCK);
+             if pkmn_is_grounded {
+-                score += side.side_conditions.spikes as f32 * SPIKES;
+-                score += side.side_conditions.toxic_spikes as f32 * TOXIC_SPIKES;
++                score += side.side_conditions.spikes as f32 * p(P::SPIKES);
++                score += side.side_conditions.toxic_spikes as f32 * p(P::TOXIC_SPIKES);
+             }
+         }
+         if pkmn_is_grounded {
+-            score += side.side_conditions.sticky_web as f32 * STICKY_WEB;
++            score += side.side_conditions.sticky_web as f32 * p(P::STICKY_WEB);
+         }
+     }
+ 
+@@ -129,20 +84,20 @@
+ 
+ fn evaluate_pokemon(pokemon: &Pokemon) -> f32 {
+     let mut score = 0.0;
+-    score += POKEMON_HP * pokemon.hp as f32 / pokemon.maxhp as f32;
++    score += p(P::HP) * pokemon.hp as f32 / pokemon.maxhp as f32;
+ 
+     match pokemon.status {
+         PokemonStatus::BURN => score += evaluate_burned(pokemon),
+-        PokemonStatus::FREEZE => score += POKEMON_FROZEN,
+-        PokemonStatus::SLEEP => score += POKEMON_ASLEEP,
+-        PokemonStatus::PARALYZE => score += POKEMON_PARALYZED,
+-        PokemonStatus::TOXIC => score += evaluate_poison(pokemon, POKEMON_TOXIC),
+-        PokemonStatus::POISON => score += evaluate_poison(pokemon, POKEMON_POISONED),
++        PokemonStatus::FREEZE => score += p(P::FROZEN),
++        PokemonStatus::SLEEP => score += p(P::ASLEEP),
++        PokemonStatus::PARALYZE => score += p(P::PARALYZED),
++        PokemonStatus::TOXIC => score += evaluate_poison(pokemon, p(P::TOXIC)),
++        PokemonStatus::POISON => score += evaluate_poison(pokemon, p(P::POISONED)),
+         PokemonStatus::NONE => {}
+     }
+ 
+     if pokemon.item != Items::NONE {
+-        score += 10.0;
++        score += p(P::ITEM);
+     }
+ 
+     // without this a low hp pokemon could get a negative score and incentivize the other side
+@@ -151,7 +106,7 @@
+         score = 0.0;
+     }
+ 
+-    score += POKEMON_ALIVE;
++    score += p(P::ALIVE);
+ 
+     score
+ }
+@@ -171,30 +126,30 @@
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::LEECHSEED)
+                 {
+-                    score += LEECH_SEED;
++                    score += p(P::LEECH_SEED);
+                 }
+                 if state
+                     .side_one
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::SUBSTITUTE)
+                 {
+-                    score += SUBSTITUTE;
++                    score += p(P::SUBSTITUTE);
+                 }
+                 if state
+                     .side_one
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::CONFUSION)
+                 {
+-                    score += CONFUSION;
++                    score += p(P::CONFUSION);
+                 }
+ 
+-                score += get_boost_multiplier(state.side_one.attack_boost) * POKEMON_ATTACK_BOOST;
+-                score += get_boost_multiplier(state.side_one.defense_boost) * POKEMON_DEFENSE_BOOST;
++                score += get_boost_multiplier(state.side_one.attack_boost) * p(P::ATTACK_BOOST);
++                score += get_boost_multiplier(state.side_one.defense_boost) * p(P::DEFENSE_BOOST);
+                 score += get_boost_multiplier(state.side_one.special_attack_boost)
+-                    * POKEMON_SPECIAL_ATTACK_BOOST;
++                    * p(P::SPECIAL_ATTACK_BOOST);
+                 score += get_boost_multiplier(state.side_one.special_defense_boost)
+-                    * POKEMON_SPECIAL_DEFENSE_BOOST;
+-                score += get_boost_multiplier(state.side_one.speed_boost) * POKEMON_SPEED_BOOST;
++                    * p(P::SPECIAL_DEFENSE_BOOST);
++                score += get_boost_multiplier(state.side_one.speed_boost) * p(P::SPEED_BOOST);
+             }
+         }
+         if pkmn.terastallized {
+@@ -202,7 +157,7 @@
+         }
+     }
+     if s1_used_tera {
+-        score += USED_TERA;
++        score += p(P::USED_TERA);
+     }
+     let mut iter = state.side_two.pokemon.into_iter();
+     let mut s2_used_tera = false;
+@@ -217,30 +172,30 @@
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::LEECHSEED)
+                 {
+-                    score -= LEECH_SEED;
++                    score -= p(P::LEECH_SEED);
+                 }
+                 if state
+                     .side_two
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::SUBSTITUTE)
+                 {
+-                    score -= SUBSTITUTE;
++                    score -= p(P::SUBSTITUTE);
+                 }
+                 if state
+                     .side_two
+                     .volatile_statuses
+                     .contains(&PokemonVolatileStatus::CONFUSION)
+                 {
+-                    score -= CONFUSION;
++                    score -= p(P::CONFUSION);
+                 }
+ 
+-                score -= get_boost_multiplier(state.side_two.attack_boost) * POKEMON_ATTACK_BOOST;
+-                score -= get_boost_multiplier(state.side_two.defense_boost) * POKEMON_DEFENSE_BOOST;
++                score -= get_boost_multiplier(state.side_two.attack_boost) * p(P::ATTACK_BOOST);
++                score -= get_boost_multiplier(state.side_two.defense_boost) * p(P::DEFENSE_BOOST);
+                 score -= get_boost_multiplier(state.side_two.special_attack_boost)
+-                    * POKEMON_SPECIAL_ATTACK_BOOST;
++                    * p(P::SPECIAL_ATTACK_BOOST);
+                 score -= get_boost_multiplier(state.side_two.special_defense_boost)
+-                    * POKEMON_SPECIAL_DEFENSE_BOOST;
+-                score -= get_boost_multiplier(state.side_two.speed_boost) * POKEMON_SPEED_BOOST;
++                    * p(P::SPECIAL_DEFENSE_BOOST);
++                score -= get_boost_multiplier(state.side_two.speed_boost) * p(P::SPEED_BOOST);
+             }
+         }
+         if pkmn.terastallized {
+@@ -248,22 +203,22 @@
+         }
+     }
+     if s2_used_tera {
+-        score -= USED_TERA;
++        score -= p(P::USED_TERA);
+     }
+ 
+-    score += state.side_one.side_conditions.reflect as f32 * REFLECT;
+-    score += state.side_one.side_conditions.light_screen as f32 * LIGHT_SCREEN;
+-    score += state.side_one.side_conditions.aurora_veil as f32 * AURORA_VEIL;
+-    score += state.side_one.side_conditions.safeguard as f32 * SAFE_GUARD;
+-    score += state.side_one.side_conditions.tailwind as f32 * TAILWIND;
+-    score += state.side_one.side_conditions.healing_wish as f32 * HEALING_WISH;
+-
+-    score -= state.side_two.side_conditions.reflect as f32 * REFLECT;
+-    score -= state.side_two.side_conditions.light_screen as f32 * LIGHT_SCREEN;
+-    score -= state.side_two.side_conditions.aurora_veil as f32 * AURORA_VEIL;
+-    score -= state.side_two.side_conditions.safeguard as f32 * SAFE_GUARD;
+-    score -= state.side_two.side_conditions.tailwind as f32 * TAILWIND;
+-    score -= state.side_two.side_conditions.healing_wish as f32 * HEALING_WISH;
++    score += state.side_one.side_conditions.reflect as f32 * p(P::REFLECT);
++    score += state.side_one.side_conditions.light_screen as f32 * p(P::LIGHT_SCREEN);
++    score += state.side_one.side_conditions.aurora_veil as f32 * p(P::AURORA_VEIL);
++    score += state.side_one.side_conditions.safeguard as f32 * p(P::SAFEGUARD);
++    score += state.side_one.side_conditions.tailwind as f32 * p(P::TAILWIND);
++    score += state.side_one.side_conditions.healing_wish as f32 * p(P::HEALING_WISH);
++
++    score -= state.side_two.side_conditions.reflect as f32 * p(P::REFLECT);
++    score -= state.side_two.side_conditions.light_screen as f32 * p(P::LIGHT_SCREEN);
++    score -= state.side_two.side_conditions.aurora_veil as f32 * p(P::AURORA_VEIL);
++    score -= state.side_two.side_conditions.safeguard as f32 * p(P::SAFEGUARD);
++    score -= state.side_two.side_conditions.tailwind as f32 * p(P::TAILWIND);
++    score -= state.side_two.side_conditions.healing_wish as f32 * p(P::HEALING_WISH);
+ 
+     score
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -20,6 +20,7 @@
+ pub mod io;
+ pub mod mcts;
+ pub mod mcts_threaded;
++pub mod params;
+ pub mod pokemon;
+ pub mod search;
+ pub mod state;
+diff --git a/src/mcts.rs b/src/mcts.rs
+--- a/src/mcts.rs
++++ b/src/mcts.rs
+@@ -2,6 +2,7 @@
+ use crate::engine::generate_instructions::generate_instructions_from_move_pair;
+ use crate::engine::state::MoveChoice;
+ use crate::instruction::StateInstructions;
++use crate::params::{exploration_sq, p, P};
+ use crate::state::State;
+ use rand::prelude::*;
+ use rand::rng;
+@@ -9,8 +10,8 @@
+ use std::time::Duration;
+ 
+ fn sigmoid(x: f32) -> f32 {
+-    // Tuned so that ~200 points is very close to 1.0
+-    1.0 / (1.0 + (-0.0125 * x).exp())
++    // Tuned so that ~200 points is very close to 1.0 (default sigmoid_scale = 0.0125)
++    1.0 / (1.0 + (-p(P::SIGMOID_SCALE) * x).exp())
+ }
+ 
+ #[derive(Debug)]
+@@ -215,7 +216,7 @@
+             return f32::INFINITY;
+         }
+         let score = (self.total_score / self.visits as f32)
+-            + (2.0 * (parent_visits as f32).ln() / self.visits as f32).sqrt();
++            + (exploration_sq() * (parent_visits as f32).ln() / self.visits as f32).sqrt();
+         score
+     }
+     pub fn average_score(&self) -> f32 {
+diff --git a/src/mcts_threaded.rs b/src/mcts_threaded.rs
+--- a/src/mcts_threaded.rs
++++ b/src/mcts_threaded.rs
+@@ -2,6 +2,7 @@
+ use crate::engine::generate_instructions::generate_instructions_from_move_pair;
+ use crate::engine::state::MoveChoice;
+ use crate::instruction::StateInstructions;
++use crate::params::{exploration_sq, p, P};
+ use crate::mcts::{MctsResult, MctsSideResult};
+ use crate::state::State;
+ use dashmap::DashMap;
+@@ -23,8 +24,8 @@
+ type ChildMap = DashMap<(usize, usize, usize), SharedBranch>;
+ 
+ fn sigmoid(x: f32) -> f32 {
+-    // Tuned so that ~200 points is very close to 1.0
+-    1.0 / (1.0 + (-0.0125 * x).exp())
++    // Tuned so that ~200 points is very close to 1.0 (default sigmoid_scale = 0.0125)
++    1.0 / (1.0 + (-p(P::SIGMOID_SCALE) * x).exp())
+ }
+ 
+ pub struct MoveNode {
+@@ -66,7 +67,7 @@
+             return f32::INFINITY;
+         }
+         let average_score = self.total_score_f32() / visits as f32;
+-        let exploration = 2.0 * (parent_visits as f32).ln().max(0.0) / visits as f32;
++        let exploration = exploration_sq() * (parent_visits as f32).ln().max(0.0) / visits as f32;
+         average_score + exploration.sqrt()
+     }
+ }
+diff --git a/src/params.rs b/src/params.rs
+--- /dev/null
++++ b/src/params.rs
+@@ -0,0 +1,160 @@
++//! Run-time tunable evaluation / search parameters.
++//!
++//! Each parameter is an `f32` stored as its bit pattern in an `AtomicU32`.
++//! Reads use `Ordering::Relaxed`, which compiles to a plain load, so the
++//! hot path (evaluate + UCB) costs the same as reading a constant from memory.
++//! All defaults equal the previous compile-time constants.
++use std::sync::atomic::{AtomicU32, Ordering};
++
++macro_rules! define_params {
++    ($( $id:ident = $name:literal : $default:expr ),* $(,)?) => {
++        #[allow(non_camel_case_types)]
++        #[derive(Clone, Copy, Debug)]
++        #[repr(usize)]
++        pub enum P { $($id),* }
++
++        pub const PARAM_NAMES: &[&str] = &[$($name),*];
++        pub const PARAM_DEFAULTS: &[f32] = &[$($default),*];
++        static VALUES: [AtomicU32; PARAM_NAMES.len()] =
++            [$(AtomicU32::new(f32::to_bits($default))),*];
++    };
++}
++
++define_params! {
++    // material
++    ALIVE = "alive": 30.0,
++    HP = "hp": 100.0,
++    USED_TERA = "used_tera": -75.0,
++    ITEM = "item": 10.0,
++    // boost weights (active pokemon only)
++    ATTACK_BOOST = "attack_boost": 30.0,
++    DEFENSE_BOOST = "defense_boost": 15.0,
++    SPECIAL_ATTACK_BOOST = "special_attack_boost": 30.0,
++    SPECIAL_DEFENSE_BOOST = "special_defense_boost": 15.0,
++    SPEED_BOOST = "speed_boost": 30.0,
++    // boost stage -> multiplier
++    BOOST_MULT_6 = "boost_mult_6": 3.3,
++    BOOST_MULT_5 = "boost_mult_5": 3.15,
++    BOOST_MULT_4 = "boost_mult_4": 3.0,
++    BOOST_MULT_3 = "boost_mult_3": 2.5,
++    BOOST_MULT_2 = "boost_mult_2": 2.0,
++    BOOST_MULT_1 = "boost_mult_1": 1.0,
++    BOOST_MULT_0 = "boost_mult_0": 0.0,
++    BOOST_MULT_NEG_1 = "boost_mult_neg_1": -1.0,
++    BOOST_MULT_NEG_2 = "boost_mult_neg_2": -2.0,
++    BOOST_MULT_NEG_3 = "boost_mult_neg_3": -2.5,
++    BOOST_MULT_NEG_4 = "boost_mult_neg_4": -3.0,
++    BOOST_MULT_NEG_5 = "boost_mult_neg_5": -3.15,
++    BOOST_MULT_NEG_6 = "boost_mult_neg_6": -3.3,
++    // status
++    FROZEN = "frozen": -40.0,
++    ASLEEP = "asleep": -25.0,
++    PARALYZED = "paralyzed": -25.0,
++    TOXIC = "toxic": -30.0,
++    POISONED = "poisoned": -10.0,
++    BURNED = "burned": -25.0,
++    POISON_HEAL = "poison_heal": 15.0,
++    POISON_ABILITY = "poison_ability": 10.0,
++    BURN_ABILITY_MULT = "burn_ability_mult": -2.0,
++    BURN_PER_PHYSICAL_MOVE = "burn_per_physical_move": 1.0,
++    BURN_SPECIAL_DIVISOR = "burn_special_divisor": 2.0,
++    // volatiles (active pokemon only)
++    LEECH_SEED = "leech_seed": -30.0,
++    SUBSTITUTE = "substitute": 75.0,
++    CONFUSION = "confusion": -20.0,
++    // side conditions
++    REFLECT = "reflect": 20.0,
++    LIGHT_SCREEN = "light_screen": 20.0,
++    AURORA_VEIL = "aurora_veil": 40.0,
++    SAFEGUARD = "safeguard": 5.0,
++    TAILWIND = "tailwind": 7.0,
++    HEALING_WISH = "healing_wish": 30.0,
++    // hazards (per alive pokemon, per layer)
++    STEALTH_ROCK = "stealth_rock": -10.0,
++    SPIKES = "spikes": -7.0,
++    TOXIC_SPIKES = "toxic_spikes": -7.0,
++    STICKY_WEB = "sticky_web": -25.0,
++    // search. NB: the "exploration" slot stores c^2 (default 2.0 exactly);
++    // the public value c = sqrt(slot) is converted in get/set below.
++    EXPLORATION = "exploration": 2.0,
++    SIGMOID_SCALE = "sigmoid_scale": 0.0125,
++}
++
++#[inline(always)]
++pub fn p(param: P) -> f32 {
++    f32::from_bits(VALUES[param as usize].load(Ordering::Relaxed))
++}
++
++pub fn index_of(name: &str) -> Option<usize> {
++    PARAM_NAMES.iter().position(|n| *n == name)
++}
++
++/// Public value -> stored value (only "exploration" differs: stored as c^2,
++/// formed in f64 so that c = sqrt(2) from Python stores exactly 2.0).
++fn to_stored(index: usize, value: f64) -> f32 {
++    if index == P::EXPLORATION as usize {
++        (value * value) as f32
++    } else {
++        value as f32
++    }
++}
++
++fn to_public(index: usize, stored: f32) -> f64 {
++    if index == P::EXPLORATION as usize {
++        (stored as f64).sqrt()
++    } else {
++        stored as f64
++    }
++}
++
++fn store(index: usize, stored: f32) {
++    VALUES[index].store(stored.to_bits(), Ordering::Relaxed);
++}
++
++/// Validates every key first; nothing is written if any key is unknown.
++pub fn set_params(values: &[(String, f64)]) -> Result<(), String> {
++    let mut resolved = Vec::with_capacity(values.len());
++    for (name, value) in values {
++        match index_of(name) {
++            Some(i) => resolved.push((i, *value)),
++            None => return Err(format!("unknown parameter: {}", name)),
++        }
++    }
++    for (i, v) in resolved {
++        store(i, to_stored(i, v));
++    }
++    Ok(())
++}
++
++pub fn get_params() -> Vec<(&'static str, f64)> {
++    PARAM_NAMES
++        .iter()
++        .enumerate()
++        .map(|(i, n)| (*n, to_public(i, f32::from_bits(VALUES[i].load(Ordering::Relaxed)))))
++        .collect()
++}
++
++pub fn reset_params() {
++    for (i, d) in PARAM_DEFAULTS.iter().enumerate() {
++        store(i, *d);
++    }
++}
++
++/// UCB exploration term `c * sqrt(ln N / n)`, computed as `sqrt(c^2 * ln N / n)`.
++/// The stored slot is c^2 (default exactly 2.0), so with defaults the term is
++/// bit-identical to the original `sqrt(2 * ln N / n)`.
++#[inline(always)]
++pub fn exploration_sq() -> f32 {
++    p(P::EXPLORATION)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn default_exploration_squared_is_two() {
++        assert_eq!(exploration_sq(), 2.0f32);
++        assert_eq!(to_stored(P::EXPLORATION as usize, std::f64::consts::SQRT_2), 2.0f32);
++        assert_eq!(PARAM_NAMES.len(), PARAM_DEFAULTS.len());
++    }
++}

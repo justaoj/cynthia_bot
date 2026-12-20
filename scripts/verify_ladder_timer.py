@@ -7,7 +7,7 @@ from cynthia.data.collect import atomic
 from cynthia.eval.assistance_protocol import ROOT,NATIVE,NATIVE_SHA,digest,core_limit
 from cynthia.eval.statistics import wilson,paired_interval
 PYTHON=str(ROOT/'.venv/bin/python3')
-SOURCES=['scripts/verify_ladder_timer.py','scripts/timer_audit_hook.cjs','scripts/register_timer_hook.cjs','cynthia/client/ladder_main.py','cynthia/client/ladder_executor.py','cynthia/client/ladder_initializer.py','cynthia/engine/ladder_clock.py','cynthia/engine/ladder_time.py','cynthia/client/snow_main_v134.py','cynthia/client/main.py','cynthia/client/ladder_gate.py','cynthia/engine/snow_state_v130.py','cynthia/engine/floor.py']
+SOURCES=['scripts/verify_ladder_timer.py','scripts/timer_audit_hook.cjs','scripts/register_timer_hook.cjs','cynthia/client/ladder_main.py','cynthia/client/ladder_executor.py','cynthia/client/ladder_initializer.py','cynthia/engine/ladder_clock.py','cynthia/engine/ladder_time.py','cynthia/client/snow_main_v134.py','cynthia/client/main.py','cynthia/eval/gate.py','cynthia/engine/snow_state_v130.py','cynthia/engine/floor.py']
 def rows(out):
  return {r['battle_id']:r for p in sorted(out.glob('candidate_*.jsonl')) if not p.name.endswith('.decisions.jsonl') for r in read_lines(p)}
 def run_part(part,games,pair_offset,port):
@@ -88,7 +88,7 @@ def main():
  p=argparse.ArgumentParser();p.add_argument('--output',default='runs/eval/ladder_timer_deadline_50');a=p.parse_args();out=ROOT/a.output;out.mkdir(parents=True,exist_ok=True)
  lock=(out/'run.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  if (out/'report.json').exists() and json.loads((out/'report.json').read_text()).get('passed'):return
- from cynthia.eval.snow_gate_v133 import tracker_gate_passes
+ from cynthia.eval.gate import tracker_gate_passes
  assert tracker_gate_passes();cores,cap=core_limit();assert cap==3
  settings={'games':50,'parallel_games':3,'performance_cores':cores,'native_threads_per_side':1,'candidate':'LadderFloor8s8percent','control':'SnowAbilityDamageFloor500msK4','paired_offsets':[30100,30109,30117],'partition_games':[18,16,16],'sources':{s:digest(ROOT/s) for s in SOURCES},'native_sha256':NATIVE_SHA,'code_version':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()}
  if (out/'settings.json').exists():

@@ -36,6 +36,9 @@ unrevealed Pokémon. Each turn the bot:
 On the ladder it thinks about 2 seconds when one move is clearly best and up to about 7 seconds
 when it is close.
 
+What changed in December 2026 (clean-up, new test tools, candidate results; the live bot is
+unchanged): [docs/CHANGES_2026-12.md](docs/CHANGES_2026-12.md).
+
 Plain-language walkthrough: [docs/how-it-works.md](docs/how-it-works.md).
 Math, algorithms and design details: [docs/technical.md](docs/technical.md).
 
@@ -52,6 +55,7 @@ Showdown ──► tracker ──► beliefs ──► 4 sampled worlds ──�
 | [`tests/`](tests/) | Automated tests (`pytest`). |
 | [`data/`](data/) | Small generated data files and their provenance. |
 | [`docs/`](docs/) | Guides and the full technical reference. |
+| [`engine/`](engine/) | Optional patches to poke-engine for testing candidates (not used by the live bot). |
 
 Many files end in `_vNN` (for example `snow_main_v134.py`). Each number is one tested experiment.
 They are kept so every recorded result can be rerun from the exact code that produced it. You only
