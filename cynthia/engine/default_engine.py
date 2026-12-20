@@ -62,9 +62,19 @@ def _conditional_view(prepared, foe, name, side):
     return conditional
 
 
+# Iteration-limited measurement mode (scripts/run_screen.py --iterations): wall budget that never binds.
+UNLIMITED_MS = 10 ** 9
+
+
 class DefaultEngine(FloorPolicy):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, iterations=0, **kwargs):
         super().__init__(*args, **kwargs)
+        if iterations < 0:
+            raise ValueError('iterations must be >= 0 (0 = time-limited search, the default)')
+        # iterations > 0 (screens only): every native search runs exactly this many MCTS iterations per sampled
+        # world per decision, whatever the clock says. 0: the normal time-limited search, unchanged.
+        if iterations:
+            self.iterations = int(iterations)      # not set at all by default: the default engine's state is unchanged
         self.speed_memory = SpeedMemory()
         self.item_memory = OriginalItemMemory()
         self.damage_memory = SupportedDamageMemory()
@@ -88,6 +98,8 @@ class DefaultEngine(FloorPolicy):
 
     # ----- one decision --------------------------------------------------------------------------
     def choose(self, tracker, request):
+        if getattr(self, 'iterations', 0):
+            return self._choose_iteration_limited(tracker, request)
         start = time.perf_counter()
         self.damage_memory.start(tracker, request)
         spent = self.damage_preprocess_ms + (time.perf_counter() - start) * 1000
@@ -117,6 +129,33 @@ class DefaultEngine(FloorPolicy):
         self.last_diagnostics.update(
             damage_observations=sum(map(len, self.damage_memory.history.values())),
             damage_preprocess_ms=spent, configured_aggregate_budget_ms=original.budget_ms)
+        return action
+
+    def _choose_iteration_limited(self, tracker, request):
+        """One decision with a fixed number of native iterations per world (measurement mode, never live play).
+
+        The time-limited code path is reused unchanged: for the duration of this call the wall budget is set so
+        high that it never limits anything (all worlds are built and searched), and the native search that
+        ``floor`` calls is replaced by an iteration-limited one. Both are restored afterwards. Screens run one
+        engine at a time per process, so the temporary replacement cannot leak into the other side's decision.
+        """
+        from . import floor
+        native, iterations, original = floor.monte_carlo_tree_search, self.iterations, self.time
+
+        def search(state, duration_ms=1000, threads=1, **_):
+            return native(state, duration_ms=1, iterations=iterations, threads=threads)
+
+        floor.monte_carlo_tree_search = search
+        self.time = TimeManager(UNLIMITED_MS, original.adaptive)
+        self.iterations = 0
+        try:
+            action = DefaultEngine.choose(self, tracker, request)      # this class's steps only (subclasses wrap us)
+        finally:
+            floor.monte_carlo_tree_search = native
+            self.time = original
+            self.iterations = iterations
+        self.last_diagnostics.update(native_ms_requested=0, iterations_per_world=iterations,
+                                     configured_aggregate_budget_ms=original.budget_ms)
         return action
 
     def convert_world(self, world):
