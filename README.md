@@ -89,6 +89,10 @@ Then open <http://localhost:8000> and challenge `cynthia_local` to a Gen 9 Rando
   continues from the last finished game. (Server messages between games no longer stop it: it waits
   and searches again.)
 
+## Contributing
+
+Bug reports and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits and license
 
 - [poke-engine](https://github.com/pmariglia/poke-engine) (MIT): battle mechanics, damage
