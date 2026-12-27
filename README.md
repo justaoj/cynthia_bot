@@ -88,6 +88,10 @@ Then open <http://localhost:8000> and challenge `cynthia_local` to a Gen 9 Rando
 - The ladder client exits on an unexpected server popup between games; the runner resumes, and a
   fix that retries instead is being tested.
 
+## Contributing
+
+Bug reports and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits and license
 
 - [poke-engine](https://github.com/pmariglia/poke-engine) (MIT): battle mechanics, damage
