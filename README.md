@@ -85,8 +85,9 @@ Then open <http://localhost:8000> and challenge `cynthia_local` to a Gen 9 Rando
   Showdown.
 - The neural network trained on top-player replays is not yet strong enough to help the search,
   so the default engine does not use it.
-- The ladder client exits on an unexpected server popup between games; the runner resumes, and a
-  fix that retries instead is being tested.
+- If the connection to the server drops, the ladder client stops. Run the same command again and it
+  continues from the last finished game. (Server messages between games no longer stop it: it waits
+  and searches again.)
 
 ## Credits and license
 
