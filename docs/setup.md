@@ -33,6 +33,13 @@ move is out of PP, upstream pull request #29). Install it into its own folder:
   "git+https://github.com/owlsowo/poke-engine@a3441bc080cf734a33b64986fed3f41e92d72037#subdirectory=poke-engine-py"
 ```
 
+Check the Python side before going further (a few seconds; the other tests need the data generated
+below):
+
+```sh
+scripts/quick_check.sh
+```
+
 Download Pokémon Showdown and build it:
 
 ```sh
