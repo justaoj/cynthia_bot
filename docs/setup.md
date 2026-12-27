@@ -48,6 +48,14 @@ node scripts/generate_sets.cjs 1000000 runs/sets/counts.json
 node scripts/enrich_sets.cjs
 ```
 
+Export the move and species tables that the bot reads from Showdown (a few seconds):
+
+```sh
+node scripts/export_dex.cjs
+node scripts/export_engine_dex.cjs
+node scripts/export_features_v2.cjs
+```
+
 Check that everything works:
 
 ```sh
